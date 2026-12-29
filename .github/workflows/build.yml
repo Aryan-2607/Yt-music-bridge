@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "1.0-bitchord-bridge"
+                  versionName = "1.1-bitchord-bridge"
               }
 
               buildFeatures {
@@ -140,8 +140,11 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+              <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
               <queries>
                   <package android:name="com.music.bitchord" />
+                  <package android:name="moe.shizuku.privileged.api" />
                   <intent>
                       <action android:name="android.intent.action.VIEW" />
                       <data android:scheme="https" android:host="music.youtube.com" />
@@ -155,6 +158,15 @@ jobs:
                   android:allowBackup="false"
                   android:icon="@drawable/ic_launcher"
                   android:label="@string/app_name">
+
+                  <!-- Required so Shizuku can deliver its Binder to this app -->
+                  <provider
+                      android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:multiprocess="false"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
                   <!-- Launcher Setup & Shizuku Diagnostics UI -->
                   <activity
@@ -175,7 +187,7 @@ jobs:
                       android:noHistory="true"
                       android:showWhenLocked="true"
                       android:turnScreenOn="true"
-                      android:theme="@android:style/Theme.NoDisplay">
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
                       <!-- YouTube Music web links -->
                       <intent-filter>
@@ -279,7 +291,6 @@ jobs:
                   if (pm.getLaunchIntentForPackage(DEFAULT_BITCHORD_PKG) != null) {
                       return DEFAULT_BITCHORD_PKG
                   }
-                  // Auto-detect BitChord forks that handle music.youtube.com
                   val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ"))
                   val matches = pm.queryIntentActivities(probe, 0)
                   val fork = matches.firstOrNull {
@@ -354,7 +365,6 @@ jobs:
                       startActivity(forwardIntent)
                       finish()
                   } catch (e: Exception) {
-                      // Fallback via Shizuku if Background Activity Launch or system policy blocks startActivity
                       if (fallbackUri != null && canUseShizuku()) {
                           launchViaShizuku(targetPkg, fallbackUri)
                       } else {
@@ -396,7 +406,6 @@ jobs:
                       action == Intent.ACTION_SEARCH ||
                       action == MediaStore.INTENT_ACTION_MEDIA_SEARCH
                   ) {
-                      // First check if BitChord natively handles MEDIA_PLAY_FROM_SEARCH
                       if (action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
                           val directMedia = Intent(intent).apply {
                               component = null
@@ -412,7 +421,6 @@ jobs:
                           }
                       }
 
-                      // Otherwise convert query to a YouTube Music search URL that BitChord can open
                       val query = extractQuery()
                       if (!query.isNullOrBlank()) {
                           val searchUrl = "https://music.youtube.com/search?q=${URLEncoder.encode(query, "UTF-8")}"
@@ -557,12 +565,34 @@ jobs:
               private lateinit var statusText: TextView
               private lateinit var logText: TextView
 
+              private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+                  runOnUiThread {
+                      logText.text = "Shizuku binder connected."
+                      refreshStatus()
+                  }
+              }
+
+              private val binderDeadListener = Shizuku.OnBinderDeadListener {
+                  runOnUiThread {
+                      logText.text = "Shizuku binder disconnected."
+                      refreshStatus()
+                  }
+              }
+
               private val shizukuPermissionListener =
-                  Shizuku.OnRequestPermissionResultListener { _, _ -> refreshStatus() }
+                  Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+                      runOnUiThread {
+                          logText.text = if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                              "Shizuku permission granted."
+                          } else {
+                              "Shizuku permission denied."
+                          }
+                          refreshStatus()
+                      }
+                  }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
 
                   val pad = (16 * resources.displayMetrics.density).toInt()
                   val root = LinearLayout(this).apply {
@@ -588,19 +618,24 @@ jobs:
                   root.addView(statusText)
 
                   root.addView(makeButton("1. Grant Shizuku Permission") {
-                      if (!Shizuku.pingBinder()) {
-                          logText.text = "Shizuku service is not running. Start Shizuku first."
-                      } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                          logText.text = "Shizuku permission already granted."
-                      } else {
-                          Shizuku.requestPermission(1001)
+                      try {
+                          if (!Shizuku.pingBinder()) {
+                              logText.text = "Shizuku binder not received yet. Open Shizuku, ensure it is running, then reopen this app."
+                          } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                              logText.text = "Shizuku permission already granted."
+                          } else {
+                              Shizuku.requestPermission(1001)
+                          }
+                      } catch (e: Exception) {
+                          logText.text = "Shizuku error: ${e.message}"
                       }
                   })
 
                   root.addView(makeButton("2. Auto-Bind music.youtube.com via Shizuku") {
                       runShizukuCommand(
-                          "pm set-app-links --package $packageName 1 music.youtube.com && " +
-                          "pm set-app-links-user-selection --user 0 --package $packageName true music.youtube.com"
+                          "pm set-app-links --package $packageName 2 music.youtube.com; " +
+                          "pm set-app-links-user-selection --user 0 --package $packageName true music.youtube.com; " +
+                          "pm get-app-links $packageName"
                       )
                   })
 
@@ -639,8 +674,17 @@ jobs:
 
                   root.addView(logText)
 
-                  val scroll = ScrollView(this).apply { addView(root) }
+                  val scroll = ScrollView(this).apply {
+                      fitsSystemWindows = true
+                      addView(root)
+                  }
                   setContentView(scroll)
+
+                  // Register after views are initialized so sticky callbacks don't hit lateinit crash
+                  Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+                  Shizuku.addBinderDeadListener(binderDeadListener)
+                  Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+
                   refreshStatus()
               }
 
@@ -651,6 +695,8 @@ jobs:
 
               override fun onDestroy() {
                   super.onDestroy()
+                  Shizuku.removeBinderReceivedListener(binderReceivedListener)
+                  Shizuku.removeBinderDeadListener(binderDeadListener)
                   Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
               }
 
@@ -707,8 +753,12 @@ jobs:
 
                   val conn = object : ServiceConnection {
                       override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                          val shell = IShellService.Stub.asInterface(service)
-                          val result = shell.exec(cmd)
+                          val result = try {
+                              val shell = IShellService.Stub.asInterface(service)
+                              shell.exec(cmd)
+                          } catch (e: Exception) {
+                              "error: ${e.message}"
+                          }
                           runOnUiThread {
                               logText.text = "Shizuku Output:\n$result"
                               refreshStatus()
@@ -718,7 +768,11 @@ jobs:
 
                       override fun onServiceDisconnected(name: ComponentName?) {}
                   }
-                  Shizuku.bindUserService(args, conn)
+                  try {
+                      Shizuku.bindUserService(args, conn)
+                  } catch (e: Exception) {
+                      logText.text = "bindUserService failed: ${e.message}"
+                  }
               }
           }
           EOF
