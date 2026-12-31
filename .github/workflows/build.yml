@@ -1,4 +1,3 @@
-
 name: Build YouTube Music to BitChord Bridge APK
 
 on:
@@ -78,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.4-bitchord-speeddial-bg"
+                  versionName = "2.5-bitchord-speeddial-bg"
               }
 
               buildFeatures {
@@ -831,63 +830,45 @@ jobs:
               }
 
               fun dispatchUrlToBitChord(context: Context, uri: Uri, armPlay: Boolean = false) {
-                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
                   val normalized = normalizeToYtmUri(uri)
                   if (armPlay) armAutoPlay(context)
 
-                  if (BitChordMediaListenerService.dispatchTransport("play")) {
+                  // 1. Best: change the track silently via BitChord's active MediaController
+                  if (BitChordMediaListenerService.playUriInBackground(normalized)) {
                       return
                   }
 
+                  // 2. Fallback: launch the URL in BitChord only if no active MediaSession exists
+                  val targetPkg = resolveTargetPackage(context) ?: return
+                  val intent = Intent(Intent.ACTION_VIEW, normalized).apply {
+                      setPackage(targetPkg)
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                  }
                   try {
-                      val mediaSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                          setPackage(targetPkg)
-                          putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE)
-                          putExtra(SearchManager.QUERY, normalized.toString())
-                      }
-                      context.sendBroadcast(mediaSearch)
-                  } catch (_: Exception) {}
-
-                  val safeUri = normalized.toString().replace("'", "'\\''")
-                  runShizukuShell(
-                      context,
-                      "cmd media_session dispatch --package $targetPkg play 2>/dev/null || " +
-                          "am broadcast -a android.intent.action.MEDIA_BUTTON --es query '$safeUri' -p $targetPkg >/dev/null 2>&1"
-                  )
+                      context.startActivity(intent)
+                  } catch (_: Exception) {
+                      val safeUri = normalized.toString().replace("'", "'\\''")
+                      runShizukuShell(
+                          context,
+                          "am start --user 0 -a android.intent.action.VIEW -d '$safeUri' -p $targetPkg"
+                      )
+                  }
               }
 
               fun dispatchSearchToBitChord(context: Context, query: String?) {
-                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
                   if (query.isNullOrBlank()) {
                       launchBitChordApp(context)
                       return
                   }
-
                   val cleanQuery = query.trim()
-                  try {
-                      val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                          setPackage(targetPkg)
-                          putExtra(SearchManager.QUERY, cleanQuery)
-                          putExtra(MediaStore.EXTRA_MEDIA_TITLE, cleanQuery)
-                      }
-                      context.sendBroadcast(searchIntent)
-                  } catch (_: Exception) {}
 
-                  if (!BitChordMediaListenerService.dispatchTransport("play")) {
-                      try {
-                          val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                          val now = SystemClock.uptimeMillis()
-                          audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
-                          audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
-                      } catch (_: Exception) {}
-
-                      val safeQuery = cleanQuery.replace("'", "'\\''")
-                      runShizukuShell(
-                          context,
-                          "cmd media_session dispatch --package $targetPkg play 2>/dev/null || " +
-                              "am broadcast -a android.media.action.MEDIA_PLAY_FROM_SEARCH --es query '$safeQuery' -p $targetPkg >/dev/null 2>&1"
-                      )
+                  // 1. Best: send search straight to BitChord's active MediaSession in the background
+                  if (BitChordMediaListenerService.playSearchInBackground(cleanQuery)) {
+                      return
                   }
+
+                  // 2. Fallback: open search URL in BitChord if no active MediaSession exists
+                  dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(cleanQuery)), armPlay = true)
               }
 
               fun controlBitChordTransport(
@@ -1092,6 +1073,7 @@ jobs:
           package com.google.android.apps.youtube.music
 
           import android.app.Notification
+          import android.app.SearchManager
           import android.content.ComponentName
           import android.content.Context
           import android.graphics.Bitmap
@@ -1100,6 +1082,9 @@ jobs:
           import android.media.session.MediaController
           import android.media.session.MediaSessionManager
           import android.media.session.PlaybackState
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.MediaStore
           import android.service.notification.NotificationListenerService
           import android.service.notification.StatusBarNotification
 
@@ -1130,6 +1115,30 @@ jobs:
                                   }
                               }
                           }
+                          true
+                      } catch (_: Exception) {
+                          false
+                      }
+                  }
+
+                  fun playUriInBackground(uri: Uri): Boolean {
+                      val ctrl = instance?.activeController ?: return false
+                      return try {
+                          ctrl.transportControls.playFromUri(uri, Bundle())
+                          true
+                      } catch (_: Exception) {
+                          false
+                      }
+                  }
+
+                  fun playSearchInBackground(query: String): Boolean {
+                      val ctrl = instance?.activeController ?: return false
+                      return try {
+                          val extras = Bundle().apply {
+                              putString(SearchManager.QUERY, query)
+                              putString(MediaStore.EXTRA_MEDIA_TITLE, query)
+                          }
+                          ctrl.transportControls.playFromSearch(query, extras)
                           true
                       } catch (_: Exception) {
                           false
@@ -1737,6 +1746,10 @@ jobs:
                       }
                   })
 
+                  root.addView(makeButton("5. Enable Accessibility Auto-Play (Optional)") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  })
+
                   root.addView(makeButton("Test Play / Pause Key") {
                       BridgeConfig.sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                       logText.text = "Sent MEDIA_PLAY_PAUSE."
@@ -1779,6 +1792,8 @@ jobs:
 
                   val enabledNotif = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
                   val notifState = if (enabledNotif.contains(BitChordMediaListenerService::class.java.name)) "Enabled" else "Disabled"
+                  val enabledA11y = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                  val a11yState = if (enabledA11y.contains(BitChordAutoPlayService::class.java.name)) "Enabled" else "Disabled (Optional)"
                   val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
                   val artState = if (BitChordMediaListenerService.currentArtwork != null) "Cover Loaded" else "No Cover"
                   val trackLabel = if (live.first.isNotBlank()) "${live.first} (${live.second.ifBlank { "BitChord" }}) [$artState]" else "No track playing"
@@ -1789,7 +1804,8 @@ jobs:
                       "YT Music Cookie: $cookieOk\n" +
                       "Now Playing: $trackLabel\n" +
                       "Notification Access: $notifState\n" +
-                      "Shizuku: $shizukuState"
+                      "Shizuku: $shizukuState\n" +
+                      "Accessibility Auto-Play: $a11yState"
               }
           }
           EOF
