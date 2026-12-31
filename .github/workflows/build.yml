@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.11-bitchord-plain-launcher-fix"
+                  versionName = "2.12-bitchord-explicit-launch"
               }
 
               buildFeatures {
@@ -824,6 +824,17 @@ jobs:
 
               fun launchBitChordApp(context: Context) {
                   val targetPkg = resolveTargetPackage(context) ?: return
+
+                  val explicitLauncher = Intent(Intent.ACTION_MAIN).apply {
+                      addCategory(Intent.CATEGORY_LAUNCHER)
+                      setPackage(targetPkg)
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                  }
+                  try {
+                      context.startActivity(explicitLauncher)
+                      return
+                  } catch (_: Exception) {}
+
                   val launch = context.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
                       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                   }
@@ -833,6 +844,7 @@ jobs:
                           return
                       } catch (_: Exception) {}
                   }
+
                   runShizukuShell(context, "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1")
               }
 
@@ -1624,7 +1636,7 @@ jobs:
                   val targetPkg = BridgeConfig.resolveTargetPackage(this)
                   if (targetPkg == null) {
                       Toast.makeText(this, "BitChord is not installed", Toast.LENGTH_SHORT).show()
-                      finish()
+                      finishAndRemoveTask()
                       return
                   }
                   val action = intent?.action
@@ -1645,7 +1657,7 @@ jobs:
                       }
                       else -> BridgeConfig.launchBitChordApp(this)
                   }
-                  finish()
+                  finishAndRemoveTask()
               }
           }
           EOF
@@ -1724,20 +1736,16 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
+                  val allowSetup = intent?.getBooleanExtra("open_setup", false) == true
                   val incomingUri = intent?.data
-                  val isPlainLauncher =
-                      intent?.action == Intent.ACTION_MAIN &&
-                      intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
-                      incomingUri == null &&
-                      callingPackage == null
 
-                  if (!isPlainLauncher) {
+                  if (!allowSetup) {
                       if (incomingUri != null) {
                           BridgeConfig.dispatchUrlToBitChord(this, incomingUri, armPlay = true)
                       } else {
                           BridgeConfig.launchBitChordApp(this)
                       }
-                      finish()
+                      finishAndRemoveTask()
                       return
                   }
 
