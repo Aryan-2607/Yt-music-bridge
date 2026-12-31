@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.7-bitchord-offline-first"
+                  versionName = "2.9-bitchord-yt-listen-redirect"
               }
 
               buildFeatures {
@@ -868,12 +868,10 @@ jobs:
                   val cleanQuery = query.trim()
                   if (isRawVideoId(cleanQuery)) return
 
-                  // 1. Prefer BitChord's active MediaController first (plays offline/cached match if available)
                   if (BitChordMediaListenerService.playSearchInBackground(cleanQuery)) {
                       return
                   }
 
-                  // 2. Try local/offline-focused media search intent on BitChord before online search URL
                   val targetPkg = resolveTargetPackage(context) ?: return
                   val localSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                       setPackage(targetPkg)
@@ -887,7 +885,6 @@ jobs:
                       return
                   } catch (_: Exception) {}
 
-                  // 3. Fallback to YouTube Music search URL in BitChord
                   dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(cleanQuery)), armPlay = true)
               }
 
@@ -1726,6 +1723,25 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+
+                  val incomingUri = intent?.data
+                  val caller = callingPackage.orEmpty()
+                  val isExternalMusicLaunch =
+                      incomingUri != null ||
+                      intent?.action == Intent.ACTION_MUSIC_PLAYER ||
+                      intent?.categories?.contains(Intent.CATEGORY_APP_MUSIC) == true ||
+                      caller == "com.google.android.apps.maps" ||
+                      caller.contains("youtube", ignoreCase = true)
+
+                  if (isExternalMusicLaunch) {
+                      if (incomingUri != null) {
+                          BridgeConfig.dispatchUrlToBitChord(this, incomingUri, armPlay = true)
+                      } else {
+                          BridgeConfig.launchBitChordApp(this)
+                      }
+                      finish()
+                      return
+                  }
 
                   val pad = (16 * resources.displayMetrics.density).toInt()
                   val root = LinearLayout(this).apply {
