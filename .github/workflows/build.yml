@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.5-bitchord-speeddial-bg"
+                  versionName = "2.6-bitchord-track-lookup"
               }
 
               buildFeatures {
@@ -540,10 +540,17 @@ jobs:
               private const val KEY_YTM_COOKIE = "ytm_cookie_header"
 
               private val junkTokens = listOf("browse_id", "csi", "cgtrow", "http://", "https://", "null", "undefined")
+              private val youtubeIdRegex = Regex("^[A-Za-z0-9_-]{11}$")
+
+              fun isRawVideoId(value: String): Boolean {
+                  val trimmed = value.trim()
+                  return !trimmed.contains(" ") && youtubeIdRegex.matches(trimmed)
+              }
 
               fun isValidTrackTitle(raw: String): Boolean {
                   val t = raw.trim()
                   if (t.length < 2 || t.length > 80) return false
+                  if (isRawVideoId(t)) return false
                   val lower = t.lowercase()
                   if (junkTokens.any { lower.contains(it) }) return false
                   if (t.contains("_") && !t.contains(" ")) return false
@@ -833,12 +840,10 @@ jobs:
                   val normalized = normalizeToYtmUri(uri)
                   if (armPlay) armAutoPlay(context)
 
-                  // 1. Best: change the track silently via BitChord's active MediaController
                   if (BitChordMediaListenerService.playUriInBackground(normalized)) {
                       return
                   }
 
-                  // 2. Fallback: launch the URL in BitChord only if no active MediaSession exists
                   val targetPkg = resolveTargetPackage(context) ?: return
                   val intent = Intent(Intent.ACTION_VIEW, normalized).apply {
                       setPackage(targetPkg)
@@ -861,13 +866,12 @@ jobs:
                       return
                   }
                   val cleanQuery = query.trim()
+                  if (isRawVideoId(cleanQuery)) return
 
-                  // 1. Best: send search straight to BitChord's active MediaSession in the background
                   if (BitChordMediaListenerService.playSearchInBackground(cleanQuery)) {
                       return
                   }
 
-                  // 2. Fallback: open search URL in BitChord if no active MediaSession exists
                   dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(cleanQuery)), armPlay = true)
               }
 
@@ -878,7 +882,9 @@ jobs:
               ) {
                   if (BitChordMediaListenerService.dispatchTransport(command)) {
                       val cached = getLastTrack(context)
-                      if (cached.first.isNotBlank()) onMetadataUpdated?.invoke(cached.first, cached.second)
+                      if (cached.first.isNotBlank() && isValidTrackTitle(cached.first)) {
+                          onMetadataUpdated?.invoke(cached.first, cached.second)
+                      }
                       return
                   }
                   val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
@@ -901,7 +907,9 @@ jobs:
                       "cmd media_session dispatch --package $targetPkg $command 2>/dev/null || input keyevent $keyCode"
                   ) {
                       val cached = getLastTrack(context)
-                      if (cached.first.isNotBlank()) onMetadataUpdated?.invoke(cached.first, cached.second)
+                      if (cached.first.isNotBlank() && isValidTrackTitle(cached.first)) {
+                          onMetadataUpdated?.invoke(cached.first, cached.second)
+                      }
                   }
               }
 
@@ -936,6 +944,7 @@ jobs:
                   val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                   val t = prefs.getString(KEY_LAST_TRACK, "").orEmpty()
                   val a = prefs.getString(KEY_LAST_ARTIST, "").orEmpty()
+                  if (!isValidTrackTitle(t)) return Pair("", "")
                   return Pair(t, a)
               }
 
@@ -1132,6 +1141,7 @@ jobs:
                   }
 
                   fun playSearchInBackground(query: String): Boolean {
+                      if (BridgeConfig.isRawVideoId(query)) return false
                       val ctrl = instance?.activeController ?: return false
                       return try {
                           val extras = Bundle().apply {
@@ -1203,7 +1213,9 @@ jobs:
                       if (chosen != null) {
                           currentArtwork = chosen
                           val track = currentTrack ?: BridgeConfig.getLastTrack(this)
-                          BitChordAutoMediaService.syncMetadataFromListener(track.first, track.second, chosen)
+                          if (track.first.isNotBlank()) {
+                              BitChordAutoMediaService.syncMetadataFromListener(track.first, track.second, chosen)
+                          }
                       }
                   } catch (_: Exception) {}
               }
@@ -1280,11 +1292,13 @@ jobs:
           import android.support.v4.media.session.PlaybackStateCompat
           import android.view.KeyEvent
           import androidx.media.MediaBrowserServiceCompat
+          import java.util.concurrent.ConcurrentHashMap
 
           class BitChordAutoMediaService : MediaBrowserServiceCompat() {
 
               private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
+              private val browseTrackMap = ConcurrentHashMap<String, TrackEntry>()
               @Volatile private var lastRefreshMs = 0L
 
               companion object {
@@ -1412,6 +1426,7 @@ jobs:
                           BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
                           return
                       }
+                      if (BridgeConfig.isRawVideoId(resolved)) return
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                       BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, resolved)
                   }
@@ -1439,25 +1454,26 @@ jobs:
                           }
                           mediaId == "action_next" -> onSkipToNext()
                           mediaId == "action_prev" -> onSkipToPrevious()
-                          mediaId?.startsWith("vid:") == true -> {
-                              val id = mediaId.removePrefix("vid:")
-                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                              BridgeConfig.dispatchUrlToBitChord(
-                                  this@BitChordAutoMediaService,
-                                  Uri.parse("https://music.youtube.com/watch?v=$id"),
-                                  armPlay = false
-                              )
-                          }
-                          mediaId?.startsWith("rec:") == true -> {
-                              val q = mediaId.removePrefix("rec:")
-                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                              BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, q)
+                          mediaId?.startsWith("track_") == true -> {
+                              val entry = browseTrackMap[mediaId]
+                              val searchText = if (entry != null) {
+                                  listOf(entry.title, entry.artist)
+                                      .filter { it.isNotBlank() && !BridgeConfig.isRawVideoId(it) }
+                                      .distinct()
+                                      .joinToString(" ")
+                              } else {
+                                  ""
+                              }
+                              if (searchText.isNotBlank() && !BridgeConfig.isRawVideoId(searchText)) {
+                                  updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                                  BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, searchText)
+                              }
                           }
                           mediaId?.startsWith("http") == true -> {
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                               BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, Uri.parse(mediaId), armPlay = false)
                           }
-                          !mediaId.isNullOrBlank() -> {
+                          !mediaId.isNullOrBlank() && !BridgeConfig.isRawVideoId(mediaId) -> {
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                               BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, mediaId)
                           }
@@ -1518,6 +1534,7 @@ jobs:
                   BitChordMediaListenerService.refreshArtworkFromNotifications()
                   maybeRefreshSpeedDial()
                   val list = mutableListOf<MediaBrowserCompat.MediaItem>()
+                  browseTrackMap.clear()
 
                   fun addAction(id: String, title: String, subtitle: String, iconRes: Int, customArt: Bitmap? = null) {
                       val desc = MediaDescriptionCompat.Builder()
@@ -1531,7 +1548,7 @@ jobs:
 
                   addAction("open_bitchord", "Open BitChord", "Launch BitChord player", R.drawable.ic_action_open)
                   val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                  if (live.first.isNotBlank()) {
+                  if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
                       addAction(
                           "action_toggle_play_pause",
                           live.first,
@@ -1545,8 +1562,10 @@ jobs:
                   addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
                   addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
 
-                  for (track in BridgeConfig.getRecommendedTracks(this).take(8)) {
-                      val mediaId = if (track.videoId.isNotBlank()) "vid:${track.videoId}" else "rec:${track.query}"
+                  BridgeConfig.getRecommendedTracks(this).take(8).forEachIndexed { index, track ->
+                      if (!BridgeConfig.isValidTrackTitle(track.title)) return@forEachIndexed
+                      val mediaId = "track_$index"
+                      browseTrackMap[mediaId] = track
                       val builder = MediaDescriptionCompat.Builder()
                           .setMediaId(mediaId)
                           .setTitle(track.title)
@@ -1564,6 +1583,7 @@ jobs:
 
               override fun onDestroy() {
                   activeService = null
+                  browseTrackMap.clear()
                   try {
                       mediaSession?.isActive = false
                       mediaSession?.release()
