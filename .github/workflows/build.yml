@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.15-bitchord-fix-abort-91"
+                  versionName = "2.16-bitchord-persistent-cookies"
               }
 
               buildFeatures {
@@ -481,7 +481,7 @@ jobs:
                       return
                   }
                   BridgeConfig.saveYtmCookie(this, ytmCookies)
-                  Toast.makeText(this, "Cookies saved! Fetching Speed Dial...", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(this, "Saved to ${BridgeConfig.COOKIE_FILE_PATH}", Toast.LENGTH_SHORT).show()
                   BridgeConfig.fetchSpeedDial(this) { items ->
                       Toast.makeText(this, "Loaded ${items.size} Speed Dial tracks", Toast.LENGTH_SHORT).show()
                       finish()
@@ -512,6 +512,7 @@ jobs:
           import android.os.Looper
           import android.os.SystemClock
           import android.provider.MediaStore
+          import android.util.Base64
           import android.view.KeyEvent
           import org.json.JSONArray
           import org.json.JSONObject
@@ -532,6 +533,7 @@ jobs:
 
           object BridgeConfig {
               const val DEFAULT_BITCHORD_PKG = "com.music.bitchord"
+              const val COOKIE_FILE_PATH = "/sdcard/Download/ytm_bridge_cookies.txt"
               private const val PREFS = "ytm_bridge_prefs"
               private const val KEY_ARMED_UNTIL = "autoplay_armed_until"
               private const val KEY_LAST_TRACK = "last_track_title"
@@ -558,10 +560,37 @@ jobs:
               }
 
               fun saveYtmCookie(context: Context, cookie: String) {
+                  val clean = cookie.trim()
                   context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                       .edit()
-                      .putString(KEY_YTM_COOKIE, cookie.trim())
+                      .putString(KEY_YTM_COOKIE, clean)
                       .apply()
+                  // Persist to shared storage via Shizuku so cookies survive uninstalls/updates
+                  if (clean.isNotBlank()) {
+                      val b64 = Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                      runShizukuShell(
+                          context,
+                          "mkdir -p /sdcard/Download && echo '$b64' | base64 -d > $COOKIE_FILE_PATH"
+                      )
+                  }
+              }
+
+              fun loadCookieFromFile(context: Context, onComplete: ((String) -> Unit)? = null) {
+                  runShizukuShell(context, "cat $COOKIE_FILE_PATH 2>/dev/null") { out ->
+                      val cleaned = out.lines()
+                          .filter { !it.startsWith("exit=") }
+                          .joinToString("")
+                          .trim()
+                      if (cleaned.contains("SAPISID=") || cleaned.contains("__Secure-3PAPISID=")) {
+                          context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                              .edit()
+                              .putString(KEY_YTM_COOKIE, cleaned)
+                              .apply()
+                          onComplete?.invoke(cleaned)
+                      } else {
+                          onComplete?.invoke("")
+                      }
+                  }
               }
 
               fun getYtmCookie(context: Context): String {
@@ -596,9 +625,22 @@ jobs:
                   onDone: ((List<TrackEntry>) -> Unit)? = null
               ) {
                   val appContext = context.applicationContext
-                  val cookie = getYtmCookie(appContext)
-                  val authHeader = if (cookie.isNotBlank()) buildSapisidHash(cookie) else null
+                  val existing = getYtmCookie(appContext)
+                  if (existing.isBlank() && canUseShizuku()) {
+                      loadCookieFromFile(appContext) { loaded ->
+                          fetchSpeedDialWithCookie(appContext, loaded, onDone)
+                      }
+                      return
+                  }
+                  fetchSpeedDialWithCookie(appContext, existing, onDone)
+              }
 
+              private fun fetchSpeedDialWithCookie(
+                  appContext: Context,
+                  cookie: String,
+                  onDone: ((List<TrackEntry>) -> Unit)? = null
+              ) {
+                  val authHeader = if (cookie.isNotBlank()) buildSapisidHash(cookie) else null
                   if (cookie.isBlank() || authHeader == null) {
                       val fallback = getRecommendedTracks(appContext)
                       Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
@@ -835,7 +877,7 @@ jobs:
                   }
                   runShizukuShell(
                       context,
-                      "am start --user 0 -p $targetPkg; monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
+                      "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
                   )
               }
 
@@ -884,18 +926,15 @@ jobs:
 
               private fun openUrlInBitChordActivity(context: Context, normalized: Uri) {
                   val targetPkg = resolveTargetPackage(context) ?: return
-                  val intent = Intent(Intent.ACTION_VIEW, normalized).apply {
-                      setPackage(targetPkg)
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  }
-                  try {
-                      context.startActivity(intent)
-                  } catch (_: Exception) {
-                      val safeUri = normalized.toString().replace("'", "'\\''")
-                      runShizukuShell(
-                          context,
-                          "am start --user 0 -a android.intent.action.VIEW -d '$safeUri' -p $targetPkg"
-                      )
+                  val safeUri = normalized.toString().replace("'", "'\\''")
+                  // Always launch via Shizuku monkey/am start fallback if direct VIEW aborts (-91)
+                  runShizukuShell(
+                      context,
+                      "am start --user 0 -a android.intent.action.VIEW -d '$safeUri' -p $targetPkg || monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
+                  ) { out ->
+                      if (out.contains("Error") || out.contains("Exception") || out.contains("unable")) {
+                          launchBitChordApp(context)
+                      }
                   }
               }
 
@@ -907,7 +946,9 @@ jobs:
                   val cleanQuery = query.trim()
                   if (isRawVideoId(cleanQuery)) return
 
-                  if (BitChordMediaListenerService.playSearchInBackground(cleanQuery)) {
+                  val sentToSession = BitChordMediaListenerService.playSearchInBackground(cleanQuery)
+                  if (sentToSession) {
+                      launchBitChordApp(context)
                       return
                   }
 
@@ -1688,7 +1729,7 @@ jobs:
                   }
                   Handler(Looper.getMainLooper()).postDelayed({
                       if (!isFinishing) finish()
-                  }, 500L)
+                  }, 600L)
               }
           }
           EOF
@@ -1752,7 +1793,17 @@ jobs:
               private lateinit var logText: TextView
 
               private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-                  runOnUiThread { logText.text = "Shizuku binder connected."; refreshStatus() }
+                  runOnUiThread {
+                      logText.text = "Shizuku binder connected."
+                      if (BridgeConfig.getYtmCookie(this).isBlank()) {
+                          BridgeConfig.loadCookieFromFile(this) { loaded ->
+                              if (loaded.isNotBlank()) logText.text = "Restored cookies from ${BridgeConfig.COOKIE_FILE_PATH}"
+                              refreshStatus()
+                          }
+                      } else {
+                          refreshStatus()
+                      }
+                  }
               }
               private val binderDeadListener = Shizuku.OnBinderDeadListener {
                   runOnUiThread { logText.text = "Shizuku binder disconnected."; refreshStatus() }
@@ -1790,8 +1841,16 @@ jobs:
                   logText = TextView(this).apply { textSize = 12f; setPadding(0, pad, 0, 0) }
                   root.addView(statusText)
 
-                  root.addView(makeButton("Sign in to YT Music (Auto-Capture Cookies)") {
+                  root.addView(makeButton("Sign in to YT Music (Auto-Saves to File)") {
                       startActivity(Intent(this, YtmLoginActivity::class.java))
+                  })
+
+                  root.addView(makeButton("Reload Cookies from File") {
+                      logText.text = "Reading ${BridgeConfig.COOKIE_FILE_PATH}..."
+                      BridgeConfig.loadCookieFromFile(this) { loaded ->
+                          logText.text = if (loaded.isNotBlank()) "Restored cookies from file." else "No valid cookie file found yet."
+                          refreshStatus()
+                      }
                   })
 
                   root.addView(makeButton("Fetch Speed Dial Now") {
@@ -1847,6 +1906,9 @@ jobs:
                   Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
                   Shizuku.addBinderDeadListener(binderDeadListener)
                   Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+                  if (BridgeConfig.getYtmCookie(this).isBlank() && BridgeConfig.canUseShizuku()) {
+                      BridgeConfig.loadCookieFromFile(this) { refreshStatus() }
+                  }
                   refreshStatus()
               }
 
@@ -1865,7 +1927,7 @@ jobs:
 
               private fun refreshStatus() {
                   val target = BridgeConfig.resolveTargetPackage(this) ?: "NOT FOUND"
-                  val cookieOk = if (BridgeConfig.getYtmCookie(this).contains("SAPISID")) "Saved (Speed Dial Active)" else "Not Signed In"
+                  val cookieOk = if (BridgeConfig.getYtmCookie(this).contains("SAPISID")) "Saved (${BridgeConfig.COOKIE_FILE_PATH})" else "Not Signed In"
                   val shizukuState = try {
                       when {
                           !Shizuku.pingBinder() -> "Not Running"
