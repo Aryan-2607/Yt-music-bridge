@@ -1,4 +1,4 @@
-name: Build YT Music to BitChord Bridge APK
+name: Build YouTube Music to BitChord Bridge APK
 
 on:
   workflow_dispatch:
@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "1.1-bitchord-bridge"
+                  versionName = "1.3-bitchord-auto-bridge"
               }
 
               buildFeatures {
@@ -95,6 +95,7 @@ jobs:
           }
 
           dependencies {
+              implementation("androidx.media:media:1.7.0")
               implementation("dev.rikka.shizuku:api:13.1.5")
               implementation("dev.rikka.shizuku:provider:13.1.5")
           }
@@ -103,7 +104,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="app_name">YT Music Bridge</string>
+              <string name="app_name">YouTube Music</string>
               <string name="accessibility_desc">Optional helper that taps Play in BitChord for 6 seconds after a YouTube Music redirect.</string>
           </resources>
           EOF
@@ -122,6 +123,13 @@ jobs:
                   android:fillColor="#FFFA2D48"
                   android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
           </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/automotive_app_desc.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <automotiveApp>
+              <uses name="media" />
+          </automotiveApp>
           EOF
 
           cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
@@ -145,12 +153,16 @@ jobs:
               <queries>
                   <package android:name="com.music.bitchord" />
                   <package android:name="moe.shizuku.privileged.api" />
+                  <package android:name="com.google.android.projection.gearhead" />
                   <intent>
                       <action android:name="android.intent.action.VIEW" />
                       <data android:scheme="https" android:host="music.youtube.com" />
                   </intent>
                   <intent>
                       <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.media.browse.MediaBrowserService" />
                   </intent>
               </queries>
 
@@ -159,7 +171,10 @@ jobs:
                   android:icon="@drawable/ic_launcher"
                   android:label="@string/app_name">
 
-                  <!-- Required so Shizuku can deliver its Binder to this app -->
+                  <meta-data
+                      android:name="com.google.android.gms.car.application"
+                      android:resource="@xml/automotive_app_desc" />
+
                   <provider
                       android:name="rikka.shizuku.ShizukuProvider"
                       android:authorities="${applicationId}.shizuku"
@@ -168,7 +183,6 @@ jobs:
                       android:multiprocess="false"
                       android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
-                  <!-- Launcher Setup & Shizuku Diagnostics UI -->
                   <activity
                       android:name=".SetupActivity"
                       android:exported="true"
@@ -176,10 +190,14 @@ jobs:
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.APP_MUSIC" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.MUSIC_PLAYER" />
+                          <category android:name="android.intent.category.DEFAULT" />
                       </intent-filter>
                   </activity>
 
-                  <!-- Invisible Trampoline Activity for All YT Music Intents -->
                   <activity
                       android:name=".RedirectActivity"
                       android:exported="true"
@@ -189,7 +207,6 @@ jobs:
                       android:turnScreenOn="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar">
 
-                      <!-- YouTube Music web links -->
                       <intent-filter>
                           <action android:name="android.intent.action.VIEW" />
                           <category android:name="android.intent.category.DEFAULT" />
@@ -197,16 +214,29 @@ jobs:
                           <data android:scheme="http" />
                           <data android:scheme="https" />
                           <data android:host="music.youtube.com" />
+                          <data android:host="www.youtube.com" />
+                          <data android:host="youtube.com" />
+                          <data android:host="m.youtube.com" />
+                          <data android:host="youtu.be" />
                       </intent-filter>
 
-                      <!-- Voice / Gemini / Assistant playback intents -->
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="vnd.youtube.music" />
+                          <data android:scheme="vnd.youtube" />
+                          <data android:scheme="ytmusic" />
+                          <data android:scheme="youtubemusic" />
+                      </intent-filter>
+
                       <intent-filter>
                           <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                           <category android:name="android.intent.category.DEFAULT" />
                       </intent-filter>
 
                       <intent-filter>
-                          <action android:name="android.intent.action.MEDIA_SEARCH" />
+                          <action android:name="android.media.action.MEDIA_SEARCH" />
                           <category android:name="android.intent.category.DEFAULT" />
                       </intent-filter>
 
@@ -215,15 +245,32 @@ jobs:
                           <category android:name="android.intent.category.DEFAULT" />
                       </intent-filter>
 
-                      <!-- Shared YT Music links -->
+                      <intent-filter>
+                          <action android:name="com.google.android.gms.actions.SEARCH_ACTION" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+
                       <intent-filter>
                           <action android:name="android.intent.action.SEND" />
                           <category android:name="android.intent.category.DEFAULT" />
                           <data android:mimeType="text/plain" />
                       </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MUSIC_PLAYER" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
                   </activity>
 
-                  <!-- Optional Accessibility Auto-Play Helper (Scoped strictly to BitChord) -->
+                  <!-- Android Auto Media Browser & Transport Session Service -->
+                  <service
+                      android:name=".BitChordAutoMediaService"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.media.browse.MediaBrowserService" />
+                      </intent-filter>
+                  </service>
+
                   <service
                       android:name=".BitChordAutoPlayService"
                       android:exported="false"
@@ -280,6 +327,18 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.app.SearchManager
+          import android.content.ComponentName
+          import android.content.ServiceConnection
+          import android.content.pm.PackageManager
+          import android.view.KeyEvent
+          import rikka.shizuku.Shizuku
+          import java.net.URLEncoder
 
           object BridgeConfig {
               const val DEFAULT_BITCHORD_PKG = "com.music.bitchord"
@@ -298,6 +357,173 @@ jobs:
                       pkg != context.packageName && pkg.contains("bitchord", ignoreCase = true)
                   }
                   return fork?.activityInfo?.packageName
+              }
+
+              fun normalizeToYtmUri(raw: Uri): Uri {
+                  val scheme = raw.scheme?.lowercase().orEmpty()
+                  val host = raw.host?.lowercase().orEmpty()
+
+                  if ((scheme == "http" || scheme == "https") && host == "music.youtube.com") {
+                      return raw
+                  }
+
+                  if ((scheme == "http" || scheme == "https") && host == "youtu.be") {
+                      val videoId = raw.lastPathSegment
+                      if (!videoId.isNullOrBlank()) {
+                          return Uri.parse("https://music.youtube.com/watch?v=$videoId")
+                      }
+                  }
+
+                  if ((scheme == "http" || scheme == "https") && host.endsWith("youtube.com")) {
+                      val path = raw.encodedPath.orEmpty()
+                      val query = raw.encodedQuery
+                      val rebuilt = "https://music.youtube.com$path" + if (!query.isNullOrBlank()) "?$query" else ""
+                      return Uri.parse(rebuilt)
+                  }
+
+                  if (scheme in setOf("vnd.youtube.music", "vnd.youtube", "ytmusic", "youtubemusic")) {
+                      val path = raw.encodedPath.orEmpty()
+                      val query = raw.encodedQuery
+                      val ssp = raw.schemeSpecificPart.orEmpty().removePrefix("//")
+
+                      if (host.isBlank() && path.isBlank() && ssp.isNotBlank() && !ssp.contains("/")) {
+                          val id = ssp.substringBefore("?")
+                          return Uri.parse("https://music.youtube.com/watch?v=$id")
+                      }
+
+                      val prefix = if (host.isNotBlank() && !host.contains("youtube.com")) "/$host" else ""
+                      val normalizedPath = (prefix + path).ifBlank { "/" }
+                      val rebuilt = "https://music.youtube.com$normalizedPath" + if (!query.isNullOrBlank()) "?$query" else ""
+                      return Uri.parse(rebuilt)
+                  }
+
+                  return raw
+              }
+
+              fun buildSearchUrl(query: String): String {
+                  return "https://music.youtube.com/search?q=${URLEncoder.encode(query.trim(), "UTF-8")}"
+              }
+
+              fun extractQueryFromExtras(extras: Bundle?): String? {
+                  if (extras == null) return null
+                  val raw = extras.getString(SearchManager.QUERY)
+                  if (!raw.isNullOrBlank()) return raw.trim()
+
+                  val title = extras.getString(MediaStore.EXTRA_MEDIA_TITLE).orEmpty().trim()
+                  val artist = extras.getString(MediaStore.EXTRA_MEDIA_ARTIST).orEmpty().trim()
+                  val album = extras.getString(MediaStore.EXTRA_MEDIA_ALBUM).orEmpty().trim()
+                  val combined = listOf(title, artist, album).filter { it.isNotEmpty() }.joinToString(" ")
+                  return combined.ifBlank { null }
+              }
+
+              fun dispatchUrlToBitChord(context: Context, uri: Uri, armPlay: Boolean = true) {
+                  val targetPkg = resolveTargetPackage(context) ?: return
+                  val normalized = normalizeToYtmUri(uri)
+                  if (armPlay) armAutoPlay(context)
+                  val intent = Intent(Intent.ACTION_VIEW, normalized).apply {
+                      setPackage(targetPkg)
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                  }
+                  try {
+                      context.startActivity(intent)
+                  } catch (_: Exception) {
+                      runShizukuShell(
+                          context,
+                          "am start --user 0 -a android.intent.action.VIEW -d '${normalized.toString().replace("'", "'\\''")}' -p $targetPkg"
+                      )
+                  }
+              }
+
+              fun dispatchSearchToBitChord(context: Context, query: String?) {
+                  val targetPkg = resolveTargetPackage(context) ?: return
+                  armAutoPlay(context)
+                  if (!query.isNullOrBlank()) {
+                      val searchUri = Uri.parse(buildSearchUrl(query))
+                      dispatchUrlToBitChord(context, searchUri, armPlay = true)
+                  } else {
+                      val launch = context.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                      if (launch != null) {
+                          try { context.startActivity(launch) } catch (_: Exception) {}
+                      }
+                  }
+              }
+
+              fun sendMediaKey(context: Context, keyCode: Int) {
+                  val targetPkg = resolveTargetPackage(context)
+                  val down = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                      putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                      if (targetPkg != null) setPackage(targetPkg)
+                  }
+                  val up = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                      putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                      if (targetPkg != null) setPackage(targetPkg)
+                  }
+                  try {
+                      context.sendBroadcast(down)
+                      context.sendBroadcast(up)
+                  } catch (_: Exception) {}
+                  runShizukuShell(context, "input keyevent $keyCode")
+              }
+
+              fun canUseShizuku(): Boolean {
+                  return try {
+                      Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                  } catch (_: Exception) {
+                      false
+                  }
+              }
+
+              fun runShizukuShell(
+                  context: Context,
+                  command: String,
+                  onComplete: ((String) -> Unit)? = null
+              ) {
+                  if (!canUseShizuku()) {
+                      onComplete?.invoke("Shizuku not ready.")
+                      return
+                  }
+                  val args = Shizuku.UserServiceArgs(
+                      ComponentName(context.packageName, ShellService::class.java.name)
+                  )
+                      .daemon(false)
+                      .processNameSuffix("shizuku_cmd")
+                      .debuggable(false)
+                      .version(1)
+
+                  val handler = Handler(Looper.getMainLooper())
+                  val timeout = Runnable {
+                      try { Shizuku.unbindUserService(args, object : ServiceConnection {
+                          override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+                          override fun onServiceDisconnected(name: ComponentName?) {}
+                      }, true) } catch (_: Exception) {}
+                      onComplete?.invoke("Timed out waiting for Shizuku service.")
+                  }
+                  handler.postDelayed(timeout, 3000L)
+
+                  val conn = object : ServiceConnection {
+                      override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                          val out = try {
+                              val shell = IShellService.Stub.asInterface(service)
+                              shell.exec(command)
+                          } catch (e: Exception) {
+                              "error: ${e.message}"
+                          }
+                          handler.removeCallbacks(timeout)
+                          try { Shizuku.unbindUserService(args, this, true) } catch (_: Exception) {}
+                          handler.post { onComplete?.invoke(out) }
+                      }
+
+                      override fun onServiceDisconnected(name: ComponentName?) {}
+                  }
+
+                  try {
+                      Shizuku.bindUserService(args, conn)
+                  } catch (e: Exception) {
+                      handler.removeCallbacks(timeout)
+                      onComplete?.invoke("bindUserService failed: ${e.message}")
+                  }
               }
 
               fun armAutoPlay(context: Context, durationMs: Long = 6000L) {
@@ -322,24 +548,170 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/BitChordAutoMediaService.kt
+          package com.google.android.apps.youtube.music
+
+          import android.content.Intent
+          import android.os.Bundle
+          import android.support.v4.media.MediaBrowserCompat
+          import android.support.v4.media.MediaDescriptionCompat
+          import android.support.v4.media.session.MediaSessionCompat
+          import android.support.v4.media.session.PlaybackStateCompat
+          import android.view.KeyEvent
+          import androidx.media.MediaBrowserServiceCompat
+
+          class BitChordAutoMediaService : MediaBrowserServiceCompat() {
+
+              private lateinit var mediaSession: MediaSessionCompat
+              private var currentState = PlaybackStateCompat.STATE_PAUSED
+
+              override fun onCreate() {
+                  super.onCreate()
+                  mediaSession = MediaSessionCompat(this, "BitChordAutoBridge").apply {
+                      setFlags(
+                          MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                          MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+                      )
+                      setCallback(sessionCallback)
+                      updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                      isActive = true
+                  }
+                  sessionToken = mediaSession.sessionToken
+              }
+
+              private val sessionCallback = object : MediaSessionCompat.Callback() {
+                  override fun onPlay() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                      BridgeConfig.armAutoPlay(this@BitChordAutoMediaService)
+                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PLAY)
+                  }
+
+                  override fun onPause() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                  }
+
+                  override fun onStop() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_STOPPED)
+                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_STOP)
+                  }
+
+                  override fun onSkipToNext() {
+                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_NEXT)
+                  }
+
+                  override fun onSkipToPrevious() {
+                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                  }
+
+                  override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                      val resolved = if (!query.isNullOrBlank()) query else BridgeConfig.extractQueryFromExtras(extras)
+                      BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, resolved)
+                  }
+
+                  override fun onPlayFromUri(uri: android.net.Uri?, extras: Bundle?) {
+                      if (uri != null) {
+                          updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, uri, armPlay = true)
+                      }
+                  }
+
+                  override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                      if (!mediaId.isNullOrBlank() && mediaId.startsWith("http")) {
+                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, android.net.Uri.parse(mediaId), armPlay = true)
+                      } else {
+                          BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, mediaId)
+                      }
+                  }
+
+                  override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                      val event: KeyEvent? = mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                      if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+                          when (event.keyCode) {
+                              KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                                  if (currentState == PlaybackStateCompat.STATE_PLAYING) onPause() else onPlay()
+                                  return true
+                              }
+                              KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                                  onPlay()
+                                  return true
+                              }
+                              KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                                  onPause()
+                                  return true
+                              }
+                              KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                                  onSkipToNext()
+                                  return true
+                              }
+                              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                                  onSkipToPrevious()
+                                  return true
+                              }
+                          }
+                      }
+                      return super.onMediaButtonEvent(mediaButtonEvent)
+                  }
+              }
+
+              private fun updatePlaybackState(state: Int) {
+                  currentState = state
+                  val actions = PlaybackStateCompat.ACTION_PLAY or
+                      PlaybackStateCompat.ACTION_PAUSE or
+                      PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                      PlaybackStateCompat.ACTION_STOP or
+                      PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                      PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                      PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH
+
+                  val playbackState = PlaybackStateCompat.Builder()
+                      .setActions(actions)
+                      .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                      .build()
+                  mediaSession.setPlaybackState(playbackState)
+              }
+
+              override fun onGetRoot(
+                  clientPackageName: String,
+                  clientUid: Int,
+                  rootHints: Bundle?
+              ): BrowserRoot {
+                  return BrowserRoot("bitchord_root", null)
+              }
+
+              override fun onLoadChildren(
+                  parentId: String,
+                  result: Result<MutableList<MediaBrowserCompat.MediaItem>>
+              ) {
+                  val items = mutableListOf<MediaBrowserCompat.MediaItem>()
+                  val openDesc = MediaDescriptionCompat.Builder()
+                      .setMediaId("open_bitchord")
+                      .setTitle("Open BitChord")
+                      .setSubtitle("Launch BitChord player")
+                      .build()
+                  items.add(MediaBrowserCompat.MediaItem(openDesc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                  result.sendResult(items)
+              }
+
+              override fun onDestroy() {
+                  mediaSession.isActive = false
+                  mediaSession.release()
+                  super.onDestroy()
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/RedirectActivity.kt
           package com.google.android.apps.youtube.music
 
           import android.app.Activity
-          import android.app.SearchManager
-          import android.content.ComponentName
           import android.content.Intent
-          import android.content.ServiceConnection
-          import android.content.pm.PackageManager
           import android.net.Uri
           import android.os.Bundle
-          import android.os.Handler
-          import android.os.IBinder
-          import android.os.Looper
           import android.provider.MediaStore
           import android.widget.Toast
-          import rikka.shizuku.Shizuku
-          import java.net.URLEncoder
 
           class RedirectActivity : Activity() {
 
@@ -353,146 +725,40 @@ jobs:
                       return
                   }
 
-                  val (forwardIntent, fallbackUri) = buildForwardIntent(targetPkg)
-                  if (forwardIntent == null) {
-                      finish()
-                      return
-                  }
-
-                  BridgeConfig.armAutoPlay(this)
-
-                  try {
-                      startActivity(forwardIntent)
-                      finish()
-                  } catch (e: Exception) {
-                      if (fallbackUri != null && canUseShizuku()) {
-                          launchViaShizuku(targetPkg, fallbackUri)
-                      } else {
-                          Toast.makeText(this, "Redirect failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                          finish()
-                      }
-                  }
-              }
-
-              private fun buildForwardIntent(targetPkg: String): Pair<Intent?, String?> {
                   val action = intent?.action
-
-                  // 1. Direct URL (ACTION_VIEW)
                   val dataUri = intent?.data
-                  if (dataUri != null) {
-                      val viewIntent = Intent(Intent.ACTION_VIEW, dataUri).apply {
-                          setPackage(targetPkg)
-                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                      }
-                      return Pair(viewIntent, dataUri.toString())
-                  }
 
-                  // 2. Shared link (ACTION_SEND)
-                  if (action == Intent.ACTION_SEND) {
-                      val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-                      val urlRegex = Regex("https?://\\S+")
-                      val foundUrl = urlRegex.find(shared)?.value
-                      if (foundUrl != null) {
-                          val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(foundUrl)).apply {
-                              setPackage(targetPkg)
-                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                  when {
+                      dataUri != null -> {
+                          BridgeConfig.dispatchUrlToBitChord(this, dataUri, armPlay = true)
+                      }
+                      action == Intent.ACTION_SEND -> {
+                          val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                          val foundUrl = Regex("https?://\\S+").find(shared)?.value
+                          if (foundUrl != null) {
+                              BridgeConfig.dispatchUrlToBitChord(this, Uri.parse(foundUrl), armPlay = true)
+                          } else {
+                              BridgeConfig.dispatchSearchToBitChord(this, shared.ifBlank { null })
                           }
-                          return Pair(viewIntent, foundUrl)
                       }
-                  }
-
-                  // 3. Voice / Gemini / Assistant search intents
-                  if (action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+                      action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
                       action == Intent.ACTION_SEARCH ||
-                      action == MediaStore.INTENT_ACTION_MEDIA_SEARCH
-                  ) {
-                      if (action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
-                          val directMedia = Intent(intent).apply {
-                              component = null
-                              setPackage(targetPkg)
+                      action == MediaStore.INTENT_ACTION_MEDIA_SEARCH ||
+                      action == "com.google.android.gms.actions.SEARCH_ACTION" -> {
+                          val query = BridgeConfig.extractQueryFromExtras(intent?.extras)
+                          BridgeConfig.dispatchSearchToBitChord(this, query)
+                      }
+                      else -> {
+                          val launch = packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
                               addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           }
-                          if (packageManager.resolveActivity(directMedia, 0) != null) {
-                              val query = extractQuery()
-                              val fallback = query?.let {
-                                  "https://music.youtube.com/search?q=${URLEncoder.encode(it, "UTF-8")}"
-                              }
-                              return Pair(directMedia, fallback)
+                          if (launch != null) {
+                              try { startActivity(launch) } catch (_: Exception) {}
                           }
                       }
-
-                      val query = extractQuery()
-                      if (!query.isNullOrBlank()) {
-                          val searchUrl = "https://music.youtube.com/search?q=${URLEncoder.encode(query, "UTF-8")}"
-                          val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply {
-                              setPackage(targetPkg)
-                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                          }
-                          return Pair(viewIntent, searchUrl)
-                      }
                   }
 
-                  // 4. Default: just open BitChord
-                  val launch = packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  }
-                  return Pair(launch, null)
-              }
-
-              private fun extractQuery(): String? {
-                  val raw = intent?.getStringExtra(SearchManager.QUERY)
-                  if (!raw.isNullOrBlank()) return raw.trim()
-
-                  val title = intent?.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE).orEmpty().trim()
-                  val artist = intent?.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST).orEmpty().trim()
-                  val combined = listOf(title, artist).filter { it.isNotEmpty() }.joinToString(" ")
-                  return combined.ifBlank { null }
-              }
-
-              private fun canUseShizuku(): Boolean {
-                  return try {
-                      Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-                  } catch (_: Exception) {
-                      false
-                  }
-              }
-
-              private fun launchViaShizuku(targetPkg: String, uri: String) {
-                  val safeUri = uri.replace("'", "'\\''")
-                  val args = Shizuku.UserServiceArgs(
-                      ComponentName(packageName, ShellService::class.java.name)
-                  )
-                      .daemon(false)
-                      .processNameSuffix("shizuku_redirect")
-                      .debuggable(false)
-                      .version(1)
-
-                  val timeoutHandler = Handler(Looper.getMainLooper())
-                  val timeoutRunnable = Runnable { finish() }
-                  timeoutHandler.postDelayed(timeoutRunnable, 2500L)
-
-                  val conn = object : ServiceConnection {
-                      override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                          try {
-                              val shell = IShellService.Stub.asInterface(service)
-                              shell.exec("am start --user 0 -a android.intent.action.VIEW -d '$safeUri' -p $targetPkg")
-                          } catch (_: Exception) {
-                          } finally {
-                              try { Shizuku.unbindUserService(args, this, true) } catch (_: Exception) {}
-                              timeoutHandler.removeCallbacks(timeoutRunnable)
-                              finish()
-                          }
-                      }
-
-                      override fun onServiceDisconnected(name: ComponentName?) {}
-                  }
-
-                  try {
-                      Shizuku.bindUserService(args, conn)
-                  } catch (_: Exception) {
-                      timeoutHandler.removeCallbacks(timeoutRunnable)
-                      finish()
-                  }
+                  finish()
               }
           }
           EOF
@@ -546,14 +812,12 @@ jobs:
           package com.google.android.apps.youtube.music
 
           import android.app.Activity
-          import android.content.ComponentName
           import android.content.Intent
-          import android.content.ServiceConnection
           import android.content.pm.PackageManager
           import android.net.Uri
           import android.os.Bundle
-          import android.os.IBinder
           import android.provider.Settings
+          import android.view.KeyEvent
           import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.ScrollView
@@ -601,7 +865,7 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "YT Music → BitChord Bridge"
+                      text = "YouTube Music → BitChord + Auto Bridge"
                       textSize = 20f
                       setPadding(0, 0, 0, pad)
                   }
@@ -632,11 +896,16 @@ jobs:
                   })
 
                   root.addView(makeButton("2. Auto-Bind music.youtube.com via Shizuku") {
-                      runShizukuCommand(
+                      logText.text = "Binding via Shizuku..."
+                      BridgeConfig.runShizukuShell(
+                          this,
                           "pm set-app-links --package $packageName 2 music.youtube.com; " +
                           "pm set-app-links-user-selection --user 0 --package $packageName true music.youtube.com; " +
                           "pm get-app-links $packageName"
-                      )
+                      ) { out ->
+                          logText.text = "Shizuku Output:\n$out"
+                          refreshStatus()
+                      }
                   })
 
                   root.addView(makeButton("3. Open Default Links Settings (Manual Fallback)") {
@@ -653,6 +922,11 @@ jobs:
 
                   root.addView(makeButton("4. Optional: Enable Accessibility Auto-Play") {
                       startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  })
+
+                  root.addView(makeButton("Test Play / Pause Key") {
+                      BridgeConfig.sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                      logText.text = "Sent MEDIA_PLAY_PAUSE."
                   })
 
                   root.addView(makeButton("Test Redirect in BitChord") {
@@ -680,7 +954,6 @@ jobs:
                   }
                   setContentView(scroll)
 
-                  // Register after views are initialized so sticky callbacks don't hit lateinit crash
                   Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
                   Shizuku.addBinderDeadListener(binderDeadListener)
                   Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -735,44 +1008,6 @@ jobs:
                       "Target App: $target\n" +
                       "Shizuku: $shizukuState\n" +
                       "Accessibility Auto-Play: $a11yState"
-              }
-
-              private fun runShizukuCommand(cmd: String) {
-                  if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                      logText.text = "Grant Shizuku permission first."
-                      return
-                  }
-                  logText.text = "Running via Shizuku..."
-                  val args = Shizuku.UserServiceArgs(
-                      ComponentName(packageName, ShellService::class.java.name)
-                  )
-                      .daemon(false)
-                      .processNameSuffix("shizuku_setup")
-                      .debuggable(false)
-                      .version(1)
-
-                  val conn = object : ServiceConnection {
-                      override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                          val result = try {
-                              val shell = IShellService.Stub.asInterface(service)
-                              shell.exec(cmd)
-                          } catch (e: Exception) {
-                              "error: ${e.message}"
-                          }
-                          runOnUiThread {
-                              logText.text = "Shizuku Output:\n$result"
-                              refreshStatus()
-                          }
-                          try { Shizuku.unbindUserService(args, this, true) } catch (_: Exception) {}
-                      }
-
-                      override fun onServiceDisconnected(name: ComponentName?) {}
-                  }
-                  try {
-                      Shizuku.bindUserService(args, conn)
-                  } catch (e: Exception) {
-                      logText.text = "bindUserService failed: ${e.message}"
-                  }
               }
           }
           EOF
