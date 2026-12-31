@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "1.7-bitchord-auto-bridge"
+                  versionName = "1.8-bitchord-auto-bridge"
               }
 
               buildFeatures {
@@ -346,6 +346,8 @@ jobs:
               const val DEFAULT_BITCHORD_PKG = "com.music.bitchord"
               private const val PREFS = "ytm_bridge_prefs"
               private const val KEY_ARMED_UNTIL = "autoplay_armed_until"
+              private const val KEY_LAST_TRACK = "last_track_title"
+              private const val KEY_LAST_ARTIST = "last_track_artist"
 
               fun resolveTargetPackage(context: Context): String? {
                   val pm = context.packageManager
@@ -452,7 +454,21 @@ jobs:
                   }
               }
 
-              fun sendMediaKey(context: Context, keyCode: Int) {
+              fun controlBitChordTransport(
+                  context: Context,
+                  command: String,
+                  onMetadataUpdated: ((String, String) -> Unit)? = null
+              ) {
+                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
+                  val keyCode = when (command) {
+                      "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                      "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                      "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                      "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                      else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                  }
+
+                  // Silent system media key dispatch (does not open target app window)
                   try {
                       val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                       val now = SystemClock.uptimeMillis()
@@ -460,7 +476,93 @@ jobs:
                       audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
                   } catch (_: Exception) {}
 
-                  runShizukuShell(context, "input keyevent $keyCode")
+                  // Direct media_session command + metadata scrape via Shizuku off UI thread
+                  val shellCmd =
+                      "cmd media_session dispatch --package $targetPkg $command 2>/dev/null || input keyevent $keyCode; " +
+                      "dumpsys media_session | grep -A 25 -i '$targetPkg' | head -n 30"
+
+                  runShizukuShell(context, shellCmd) { output ->
+                      val parsed = parseTrackFromMediaSessionDump(output)
+                      if (parsed != null) {
+                          saveLastTrack(context, parsed.first, parsed.second)
+                          onMetadataUpdated?.invoke(parsed.first, parsed.second)
+                      } else {
+                          val cached = getLastTrack(context)
+                          onMetadataUpdated?.invoke(cached.first, cached.second)
+                      }
+                  }
+              }
+
+              fun refreshBitChordMetadata(
+                  context: Context,
+                  onMetadataUpdated: (String, String) -> Unit
+              ) {
+                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
+                  val cached = getLastTrack(context)
+                  onMetadataUpdated(cached.first, cached.second)
+
+                  runShizukuShell(context, "dumpsys media_session | grep -A 25 -i '$targetPkg' | head -n 30") { output ->
+                      val parsed = parseTrackFromMediaSessionDump(output)
+                      if (parsed != null) {
+                          saveLastTrack(context, parsed.first, parsed.second)
+                          onMetadataUpdated(parsed.first, parsed.second)
+                      }
+                  }
+              }
+
+              private fun parseTrackFromMediaSessionDump(dump: String): Pair<String, String>? {
+                  if (dump.isBlank()) return null
+                  var title: String? = null
+                  var artist: String? = null
+
+                  val descRegex = Regex("description=([^,\\n\\r]+)")
+                  val metaTitleRegex = Regex("android\\.media\\.metadata\\.TITLE=([^,\\n\\r]+)")
+                  val metaArtistRegex = Regex("android\\.media\\.metadata\\.ARTIST=([^,\\n\\r]+)")
+
+                  metaTitleRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let {
+                      if (it.isNotBlank() && it != "null") title = it
+                  }
+                  if (title == null) {
+                      descRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let { rawDesc ->
+                          if (rawDesc.isNotBlank() && rawDesc != "null") {
+                              val parts = rawDesc.split(",").map { s -> s.trim() }.filter { s -> s.isNotEmpty() }
+                              if (parts.isNotEmpty()) title = parts[0]
+                              if (parts.size > 1 && artist == null) artist = parts[1]
+                          }
+                      }
+                  }
+                  metaArtistRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let {
+                      if (it.isNotBlank() && it != "null") artist = it
+                  }
+
+                  val finalTitle = title ?: return null
+                  return Pair(finalTitle, artist ?: "BitChord")
+              }
+
+              fun saveLastTrack(context: Context, title: String, artist: String) {
+                  context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                      .edit()
+                      .putString(KEY_LAST_TRACK, title)
+                      .putString(KEY_LAST_ARTIST, artist)
+                      .apply()
+              }
+
+              fun getLastTrack(context: Context): Pair<String, String> {
+                  val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  val t = prefs.getString(KEY_LAST_TRACK, "BitChord Ready").orEmpty().ifBlank { "BitChord Ready" }
+                  val a = prefs.getString(KEY_LAST_ARTIST, "BitChord").orEmpty().ifBlank { "BitChord" }
+                  return Pair(t, a)
+              }
+
+              fun sendMediaKey(context: Context, keyCode: Int) {
+                  val cmd = when (keyCode) {
+                      KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+                      KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+                      KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+                      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+                      else -> "play-pause"
+                  }
+                  controlBitChordTransport(context, cmd)
               }
 
               fun canUseShizuku(): Boolean {
@@ -559,14 +661,12 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/BitChordAutoMediaService.kt
           package com.google.android.apps.youtube.music
 
-          import android.content.ComponentName
           import android.content.Intent
           import android.net.Uri
           import android.os.Bundle
-          import android.os.Handler
-          import android.os.Looper
           import android.support.v4.media.MediaBrowserCompat
           import android.support.v4.media.MediaDescriptionCompat
+          import android.support.v4.media.MediaMetadataCompat
           import android.support.v4.media.session.MediaSessionCompat
           import android.support.v4.media.session.PlaybackStateCompat
           import android.view.KeyEvent
@@ -576,7 +676,6 @@ jobs:
 
               private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
-              private val mainHandler = Handler(Looper.getMainLooper())
 
               private val allowedClients = setOf(
                   "com.google.android.projection.gearhead",
@@ -593,37 +692,67 @@ jobs:
                                   MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
                           )
                           setCallback(sessionCallback)
+                          val initial = BridgeConfig.getLastTrack(this@BitChordAutoMediaService)
+                          updateMetadataInternal(this, initial.first, initial.second)
                           updatePlaybackStateInternal(this, PlaybackStateCompat.STATE_PAUSED)
                           isActive = true
                       }
                       mediaSession = session
                       sessionToken = session.sessionToken
+                      syncTrackMetadata()
                   } catch (_: Exception) {
                   }
+              }
+
+              private fun syncTrackMetadata() {
+                  BridgeConfig.refreshBitChordMetadata(this) { title, artist ->
+                      val session = mediaSession ?: return@refreshBitChordMetadata
+                      updateMetadataInternal(session, title, artist)
+                  }
+              }
+
+              private fun updateMetadataInternal(session: MediaSessionCompat, title: String, artist: String) {
+                  try {
+                      val meta = MediaMetadataCompat.Builder()
+                          .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                          .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                          .build()
+                      session.setMetadata(meta)
+                  } catch (_: Exception) {}
               }
 
               private val sessionCallback = object : MediaSessionCompat.Callback() {
                   override fun onPlay() {
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PLAY)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "play") { t, a ->
+                          mediaSession?.let { updateMetadataInternal(it, t, a) }
+                      }
                   }
 
                   override fun onPause() {
                       updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
-                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
+                          mediaSession?.let { updateMetadataInternal(it, t, a) }
+                      }
                   }
 
                   override fun onStop() {
                       updatePlaybackState(PlaybackStateCompat.STATE_STOPPED)
-                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
+                          mediaSession?.let { updateMetadataInternal(it, t, a) }
+                      }
                   }
 
                   override fun onSkipToNext() {
-                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_NEXT)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "next") { t, a ->
+                          mediaSession?.let { updateMetadataInternal(it, t, a) }
+                      }
                   }
 
                   override fun onSkipToPrevious() {
-                      BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "previous") { t, a ->
+                          mediaSession?.let { updateMetadataInternal(it, t, a) }
+                      }
                   }
 
                   override fun onPlayFromSearch(query: String?, extras: Bundle?) {
@@ -651,7 +780,15 @@ jobs:
                               launchBitChordApp()
                           }
                           mediaId == "action_toggle_play_pause" -> {
-                              BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                              val nextState = if (currentState == PlaybackStateCompat.STATE_PLAYING) {
+                                  PlaybackStateCompat.STATE_PAUSED
+                              } else {
+                                  PlaybackStateCompat.STATE_PLAYING
+                              }
+                              updatePlaybackState(nextState)
+                              BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "play-pause") { t, a ->
+                                  mediaSession?.let { updateMetadataInternal(it, t, a) }
+                              }
                           }
                           mediaId == "action_next" -> {
                               onSkipToNext()
@@ -675,7 +812,7 @@ jobs:
                       if (event != null && event.action == KeyEvent.ACTION_DOWN) {
                           when (event.keyCode) {
                               KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                                  BridgeConfig.sendMediaKey(this@BitChordAutoMediaService, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                                  onPlayFromMediaId("action_toggle_play_pause", null)
                                   return true
                               }
                               KeyEvent.KEYCODE_MEDIA_PLAY -> {
@@ -760,90 +897,8 @@ jobs:
                   parentId: String,
                   result: Result<MutableList<MediaBrowserCompat.MediaItem>>
               ) {
-                  val targetPkg = BridgeConfig.resolveTargetPackage(this)
-                  if (targetPkg == null) {
-                      result.sendResult(fallbackItems())
-                      return
-                  }
-
-                  val serviceComponent = findBitChordMediaBrowserService(targetPkg)
-                  if (serviceComponent == null) {
-                      result.sendResult(fallbackItems())
-                      return
-                  }
-
-                  result.detach()
-                  var settled = false
-                  var browser: MediaBrowserCompat? = null
-
-                  val finishOnce: (MutableList<MediaBrowserCompat.MediaItem>) -> Unit = { items ->
-                      if (!settled) {
-                          settled = true
-                          try { browser?.disconnect() } catch (_: Exception) {}
-                          try { result.sendResult(items) } catch (_: Exception) {}
-                      }
-                  }
-
-                  val timeoutRunnable = Runnable {
-                      finishOnce(fallbackItems())
-                  }
-                  mainHandler.postDelayed(timeoutRunnable, 1800L)
-
-                  val subscriptionCallback = object : MediaBrowserCompat.SubscriptionCallback() {
-                      override fun onChildrenLoaded(
-                          id: String,
-                          children: MutableList<MediaBrowserCompat.MediaItem>
-                      ) {
-                          mainHandler.removeCallbacks(timeoutRunnable)
-                          val merged = mutableListOf<MediaBrowserCompat.MediaItem>()
-                          merged.addAll(fallbackItems())
-                          merged.addAll(children)
-                          finishOnce(merged)
-                      }
-
-                      override fun onError(id: String) {
-                          mainHandler.removeCallbacks(timeoutRunnable)
-                          finishOnce(fallbackItems())
-                      }
-                  }
-
-                  val connectionCallback = object : MediaBrowserCompat.ConnectionCallback() {
-                      override fun onConnected() {
-                          val b = browser ?: return
-                          val targetParentId = if (parentId == "bitchord_root") b.root else parentId
-                          b.subscribe(targetParentId, subscriptionCallback)
-                      }
-
-                      override fun onConnectionFailed() {
-                          mainHandler.removeCallbacks(timeoutRunnable)
-                          finishOnce(fallbackItems())
-                      }
-
-                      override fun onConnectionSuspended() {
-                          mainHandler.removeCallbacks(timeoutRunnable)
-                          finishOnce(fallbackItems())
-                      }
-                  }
-
-                  try {
-                      browser = MediaBrowserCompat(this, serviceComponent, connectionCallback, null)
-                      browser.connect()
-                  } catch (_: Exception) {
-                      mainHandler.removeCallbacks(timeoutRunnable)
-                      finishOnce(fallbackItems())
-                  }
-              }
-
-              private fun findBitChordMediaBrowserService(targetPkg: String): ComponentName? {
-                  val intent = Intent("android.media.browse.MediaBrowserService").apply {
-                      setPackage(targetPkg)
-                  }
-                  val resolveInfo = packageManager.resolveService(intent, 0) ?: return null
-                  val svc = resolveInfo.serviceInfo ?: return null
-                  return ComponentName(svc.packageName, svc.name)
-              }
-
-              private fun fallbackItems(): MutableList<MediaBrowserCompat.MediaItem> {
+                  syncTrackMetadata()
+                  val currentTrack = BridgeConfig.getLastTrack(this)
                   val list = mutableListOf<MediaBrowserCompat.MediaItem>()
 
                   fun addItem(id: String, title: String, subtitle: String) {
@@ -856,10 +911,10 @@ jobs:
                   }
 
                   addItem("open_bitchord", "Open BitChord", "Launch BitChord player")
-                  addItem("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback")
-                  addItem("action_next", "Next Track", "Skip to next track in BitChord")
-                  addItem("action_prev", "Previous Track", "Return to previous track in BitChord")
-                  return list
+                  addItem("action_toggle_play_pause", currentTrack.first, "${currentTrack.second} • Play / Pause")
+                  addItem("action_next", "Next Track", "Skip to next track")
+                  addItem("action_prev", "Previous Track", "Previous track")
+                  result.sendResult(list)
               }
 
               override fun onDestroy() {
@@ -1173,9 +1228,11 @@ jobs:
                       "Disabled (Optional)"
                   }
 
+                  val track = BridgeConfig.getLastTrack(this)
                   statusText.text =
                       "Bridge Package: $packageName\n" +
                       "Target App: $target\n" +
+                      "Now Playing: ${track.first} (${track.second})\n" +
                       "Shizuku: $shizukuState\n" +
                       "Accessibility Auto-Play: $a11yState"
               }
