@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.2-bitchord-speeddial-bridge"
+                  versionName = "2.2-bitchord-speeddial"
               }
 
               buildFeatures {
@@ -123,6 +123,55 @@ jobs:
               <path
                   android:fillColor="#FFFA2D48"
                   android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_action_open.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
+              <path android:fillColor="#FFFA2D48" android:pathData="M12,4a8,8 0 1,0 0,16a8,8 0 1,0 0,-16z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M10,8.5v7l6,-3.5z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_action_play_pause.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M5,7v10l6,-5zM13,7h2.5v10H13zM17,7h2.5v10H17z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_action_next.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M6,17l7.5,-5L6,7v10zM15.5,7v10H18V7h-2.5z" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/drawable/ic_action_prev.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M6,7h2.5v10H6V7zm4.5,5l7.5,5V7l-7.5,5z" />
           </vector>
           EOF
 
@@ -199,6 +248,11 @@ jobs:
                           <category android:name="android.intent.category.DEFAULT" />
                       </intent-filter>
                   </activity>
+
+                  <activity
+                      android:name=".YtmLoginActivity"
+                      android:exported="false"
+                      android:theme="@android:style/Theme.DeviceDefault.DayNight" />
 
                   <activity
                       android:name=".RedirectActivity"
@@ -332,6 +386,115 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/YtmLoginActivity.kt
+          package com.google.android.apps.youtube.music
+
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.ViewGroup
+          import android.webkit.CookieManager
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class YtmLoginActivity : Activity() {
+
+              private lateinit var webView: WebView
+              private lateinit var statusView: TextView
+
+              @SuppressLint("SetJavaScriptEnabled")
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      fitsSystemWindows = true
+                  }
+
+                  val bar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      val pad = (8 * resources.displayMetrics.density).toInt()
+                      setPadding(pad, pad, pad, pad)
+                  }
+
+                  statusView = TextView(this).apply {
+                      text = "Sign in to YouTube Music"
+                      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  }
+
+                  val saveBtn = Button(this).apply {
+                      text = "Save Cookies & Sync"
+                      isAllCaps = false
+                      setOnClickListener { captureCookiesAndClose() }
+                  }
+
+                  bar.addView(statusView)
+                  bar.addView(saveBtn)
+
+                  webView = WebView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      )
+                  }
+
+                  CookieManager.getInstance().setAcceptCookie(true)
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+                  webView.settings.apply {
+                      javaScriptEnabled = true
+                      domStorageEnabled = true
+                      databaseEnabled = true
+                      cacheMode = WebSettings.LOAD_DEFAULT
+                      userAgentString =
+                          "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                  }
+
+                  webView.webViewClient = object : WebViewClient() {
+                      override fun onPageFinished(view: WebView?, url: String?) {
+                          super.onPageFinished(view, url)
+                          val cookies = CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
+                          if (cookies.contains("SAPISID=") || cookies.contains("__Secure-3PAPISID=")) {
+                              statusView.text = "Signed in! Tap Save Cookies"
+                          }
+                      }
+                  }
+
+                  root.addView(bar)
+                  root.addView(webView)
+                  setContentView(root)
+
+                  webView.loadUrl("https://music.youtube.com/")
+              }
+
+              private fun captureCookiesAndClose() {
+                  CookieManager.getInstance().flush()
+                  val ytmCookies = CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
+                  if (!ytmCookies.contains("SAPISID=") && !ytmCookies.contains("__Secure-3PAPISID=")) {
+                      Toast.makeText(this, "Sign in to your Google account first", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  BridgeConfig.saveYtmCookie(this, ytmCookies)
+                  Toast.makeText(this, "Cookies saved! Fetching Speed Dial...", Toast.LENGTH_SHORT).show()
+                  BridgeConfig.fetchSpeedDial(this) { items ->
+                      Toast.makeText(this, "Loaded ${items.size} Speed Dial tracks", Toast.LENGTH_SHORT).show()
+                      finish()
+                  }
+              }
+
+              override fun onDestroy() {
+                  try { webView.destroy() } catch (_: Exception) {}
+                  super.onDestroy()
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/BridgeConfig.kt
           package com.google.android.apps.youtube.music
 
@@ -359,7 +522,13 @@ jobs:
           import java.security.MessageDigest
           import java.util.concurrent.atomic.AtomicBoolean
 
-          data class TrackEntry(val title: String, val artist: String, val query: String)
+          data class TrackEntry(
+              val title: String,
+              val artist: String,
+              val query: String,
+              val videoId: String = "",
+              val iconUrl: String = ""
+          )
 
           object BridgeConfig {
               const val DEFAULT_BITCHORD_PKG = "com.music.bitchord"
@@ -369,6 +538,231 @@ jobs:
               private const val KEY_LAST_ARTIST = "last_track_artist"
               private const val KEY_HISTORY_JSON = "recent_tracks_json"
               private const val KEY_YTM_COOKIE = "ytm_cookie_header"
+
+              private val junkTokens = listOf("browse_id", "csi", "cgtrow", "http://", "https://", "null", "undefined")
+
+              fun isValidTrackTitle(raw: String): Boolean {
+                  val t = raw.trim()
+                  if (t.length < 2 || t.length > 80) return false
+                  val lower = t.lowercase()
+                  if (junkTokens.any { lower.contains(it) }) return false
+                  if (t.contains("_") && !t.contains(" ")) return false
+                  return true
+              }
+
+              fun saveYtmCookie(context: Context, cookie: String) {
+                  context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                      .edit()
+                      .putString(KEY_YTM_COOKIE, cookie.trim())
+                      .apply()
+              }
+
+              fun getYtmCookie(context: Context): String {
+                  return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                      .getString(KEY_YTM_COOKIE, "").orEmpty()
+              }
+
+              private fun extractCookieValue(cookieHeader: String, name: String): String? {
+                  for (part in cookieHeader.split(";")) {
+                      val kv = part.trim().split("=", limit = 2)
+                      if (kv.size == 2 && kv[0].trim() == name) {
+                          return kv[1].trim()
+                      }
+                  }
+                  return null
+              }
+
+              private fun buildSapisidHash(cookieHeader: String): String? {
+                  val sapisid = extractCookieValue(cookieHeader, "SAPISID")
+                      ?: extractCookieValue(cookieHeader, "__Secure-3PAPISID")
+                      ?: return null
+                  val ts = System.currentTimeMillis() / 1000L
+                  val origin = "https://music.youtube.com"
+                  val raw = "$ts $sapisid $origin"
+                  val digest = MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
+                  val hex = digest.joinToString("") { "%02x".format(it) }
+                  return "SAPISIDHASH ${ts}_$hex"
+              }
+
+              fun fetchSpeedDial(
+                  context: Context,
+                  onDone: ((List<TrackEntry>) -> Unit)? = null
+              ) {
+                  val appContext = context.applicationContext
+                  val cookie = getYtmCookie(appContext)
+                  if (cookie.isBlank()) {
+                      val fallback = getRecommendedTracks(appContext)
+                      Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
+                      return
+                  }
+
+                  val authHeader = buildSapisidHash(cookie) ?: run {
+                      val fallback = getRecommendedTracks(appContext)
+                      Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
+                      return
+                  }
+
+                  Thread {
+                      try {
+                          val url = URL("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                          val conn = (url.openConnection() as HttpURLConnection).apply {
+                              requestMethod = "POST"
+                              connectTimeout = 5000
+                              readTimeout = 6000
+                              doOutput = true
+                              setRequestProperty("Content-Type", "application/json")
+                              setRequestProperty("Cookie", cookie)
+                              setRequestProperty("Authorization", authHeader)
+                              setRequestProperty("Origin", "https://music.youtube.com")
+                              setRequestProperty("Referer", "https://music.youtube.com/")
+                              setRequestProperty("X-Origin", "https://music.youtube.com")
+                              setRequestProperty(
+                                  "User-Agent",
+                                  "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                              )
+                          }
+
+                          val payload = JSONObject().apply {
+                              put("context", JSONObject().apply {
+                                  put("client", JSONObject().apply {
+                                      put("clientName", "WEB_REMIX")
+                                      put("clientVersion", "1.20261201.01.00")
+                                      put("hl", "en")
+                                  })
+                              })
+                              put("browseId", "FEmusic_home")
+                          }
+
+                          conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                          val body = conn.inputStream.bufferedReader().use { it.readText() }
+                          conn.disconnect()
+
+                          val parsed = mutableListOf<TrackEntry>()
+                          val seen = mutableSetOf<String>()
+                          collectTracksFromJson(JSONObject(body), parsed, seen)
+
+                          if (parsed.isNotEmpty()) {
+                              val cleanList = parsed.take(12)
+                              val arr = JSONArray()
+                              for (t in cleanList) {
+                                  val o = JSONObject()
+                                  o.put("title", t.title)
+                                  o.put("artist", t.artist)
+                                  o.put("query", t.query)
+                                  o.put("videoId", t.videoId)
+                                  o.put("iconUrl", t.iconUrl)
+                                  arr.put(o)
+                              }
+                              appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                  .edit()
+                                  .putString(KEY_HISTORY_JSON, arr.toString())
+                                  .apply()
+                              Handler(Looper.getMainLooper()).post { onDone?.invoke(cleanList) }
+                              return@Thread
+                          }
+                      } catch (_: Exception) {}
+
+                      val fallback = getRecommendedTracks(appContext)
+                      Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
+                  }.start()
+              }
+
+              private fun collectTracksFromJson(
+                  node: Any?,
+                  out: MutableList<TrackEntry>,
+                  seen: MutableSet<String>
+              ) {
+                  if (out.size >= 16 || node == null) return
+                  when (node) {
+                      is JSONObject -> {
+                          if (node.has("musicResponsiveListItemRenderer")) {
+                              val item = node.optJSONObject("musicResponsiveListItemRenderer")
+                              extractResponsiveItem(item)?.let { entry ->
+                                  val key = "${entry.title.lowercase()}|${entry.videoId}"
+                                  if (seen.add(key)) out.add(entry)
+                              }
+                          }
+                          if (node.has("musicTwoRowItemRenderer")) {
+                              val item = node.optJSONObject("musicTwoRowItemRenderer")
+                              extractTwoRowItem(item)?.let { entry ->
+                                  val key = "${entry.title.lowercase()}|${entry.videoId}"
+                                  if (seen.add(key)) out.add(entry)
+                              }
+                          }
+                          val keys = node.keys()
+                          while (keys.hasNext()) {
+                              collectTracksFromJson(node.opt(keys.next()), out, seen)
+                          }
+                      }
+                      is JSONArray -> {
+                          for (i in 0 until node.length()) {
+                              collectTracksFromJson(node.opt(i), out, seen)
+                          }
+                      }
+                  }
+              }
+
+              private fun extractRunsText(obj: JSONObject?): String {
+                  val runs = obj?.optJSONArray("runs") ?: return ""
+                  return buildString {
+                      for (i in 0 until runs.length()) {
+                          append(runs.optJSONObject(i)?.optString("text").orEmpty())
+                      }
+                  }.trim()
+              }
+
+              private fun extractThumbUrl(obj: JSONObject?): String {
+                  val thumbs = obj?.optJSONObject("thumbnail")
+                      ?.optJSONObject("musicThumbnailRenderer")
+                      ?.optJSONObject("thumbnail")
+                      ?.optJSONArray("thumbnails") ?: return ""
+                  if (thumbs.length() == 0) return ""
+                  return thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+              }
+
+              private fun extractResponsiveItem(item: JSONObject?): TrackEntry? {
+                  if (item == null) return null
+                  val flex = item.optJSONArray("flexColumns") ?: return null
+                  val titleObj = flex.optJSONObject(0)
+                      ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                      ?.optJSONObject("text")
+                  val title = extractRunsText(titleObj)
+                  if (!isValidTrackTitle(title)) return null
+
+                  val subObj = flex.optJSONObject(1)
+                      ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                      ?.optJSONObject("text")
+                  val artist = extractRunsText(subObj).substringBefore("•").trim().ifBlank { "YouTube Music" }
+
+                  val videoId = item.optJSONObject("playlistItemData")?.optString("videoId").orEmpty()
+                      .ifBlank {
+                          item.optJSONObject("overlay")
+                              ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                              ?.optJSONObject("content")
+                              ?.optJSONObject("musicPlayButtonRenderer")
+                              ?.optJSONObject("playNavigationEndpoint")
+                              ?.optJSONObject("watchEndpoint")
+                              ?.optString("videoId").orEmpty()
+                      }
+                  if (videoId.isBlank()) return null
+
+                  val iconUrl = extractThumbUrl(item)
+                  return TrackEntry(title, artist, "$title $artist", videoId, iconUrl)
+              }
+
+              private fun extractTwoRowItem(item: JSONObject?): TrackEntry? {
+                  if (item == null) return null
+                  val title = extractRunsText(item.optJSONObject("title"))
+                  if (!isValidTrackTitle(title)) return null
+                  val artist = extractRunsText(item.optJSONObject("subtitle"))
+                      .substringBefore("•").trim().ifBlank { "YouTube Music" }
+                  val videoId = item.optJSONObject("navigationEndpoint")
+                      ?.optJSONObject("watchEndpoint")
+                      ?.optString("videoId").orEmpty()
+                  if (videoId.isBlank()) return null
+                  val iconUrl = extractThumbUrl(item.optJSONObject("thumbnailRenderer"))
+                  return TrackEntry(title, artist, "$title $artist", videoId, iconUrl)
+              }
 
               fun resolveTargetPackage(context: Context): String? {
                   val pm = context.packageManager
@@ -384,84 +778,30 @@ jobs:
                   return fork?.activityInfo?.packageName
               }
 
-              fun saveYtmCookie(context: Context, cookie: String) {
-                  val cleaned = cookie.removePrefix("Cookie:").removePrefix("cookie:").trim()
-                  context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                      .edit()
-                      .putString(KEY_YTM_COOKIE, cleaned)
-                      .apply()
-              }
-
-              fun getYtmCookie(context: Context): String {
-                  return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                      .getString(KEY_YTM_COOKIE, "")
-                      .orEmpty()
-                      .trim()
-              }
-
-              private fun extractCookieValue(cookieHeader: String, name: String): String? {
-                  for (part in cookieHeader.split(";")) {
-                      val trimmed = part.trim()
-                      val eq = trimmed.indexOf('=')
-                      if (eq > 0) {
-                          val k = trimmed.substring(0, eq).trim()
-                          if (k == name) {
-                              return trimmed.substring(eq + 1).trim()
-                          }
-                      }
-                  }
-                  return null
-              }
-
-              private fun buildSapisidAuthHeader(cookieHeader: String, origin: String = "https://music.youtube.com"): String? {
-                  val sapisid = extractCookieValue(cookieHeader, "SAPISID")
-                      ?: extractCookieValue(cookieHeader, "__Secure-3PAPISID")
-                      ?: return null
-                  val ts = (System.currentTimeMillis() / 1000L).toString()
-                  val raw = "$ts $sapisid $origin"
-                  val digest = MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
-                  val hex = digest.joinToString("") { "%02x".format(it) }
-                  return "SAPISIDHASH ${ts}_$hex"
-              }
-
               fun normalizeToYtmUri(raw: Uri): Uri {
                   val scheme = raw.scheme?.lowercase().orEmpty()
                   val host = raw.host?.lowercase().orEmpty()
-
-                  if ((scheme == "http" || scheme == "https") && host == "music.youtube.com") {
-                      return raw
-                  }
-
+                  if ((scheme == "http" || scheme == "https") && host == "music.youtube.com") return raw
                   if ((scheme == "http" || scheme == "https") && host == "youtu.be") {
                       val videoId = raw.lastPathSegment
-                      if (!videoId.isNullOrBlank()) {
-                          return Uri.parse("https://music.youtube.com/watch?v=$videoId")
-                      }
+                      if (!videoId.isNullOrBlank()) return Uri.parse("https://music.youtube.com/watch?v=$videoId")
                   }
-
                   if ((scheme == "http" || scheme == "https") && host.endsWith("youtube.com")) {
                       val path = raw.encodedPath.orEmpty()
                       val query = raw.encodedQuery
-                      val rebuilt = "https://music.youtube.com$path" + if (!query.isNullOrBlank()) "?$query" else ""
-                      return Uri.parse(rebuilt)
+                      return Uri.parse("https://music.youtube.com$path" + if (!query.isNullOrBlank()) "?$query" else "")
                   }
-
                   if (scheme in setOf("vnd.youtube.music", "vnd.youtube", "ytmusic", "youtubemusic")) {
                       val path = raw.encodedPath.orEmpty()
                       val query = raw.encodedQuery
                       val ssp = raw.schemeSpecificPart.orEmpty().removePrefix("//")
-
                       if (host.isBlank() && path.isBlank() && ssp.isNotBlank() && !ssp.contains("/")) {
-                          val id = ssp.substringBefore("?")
-                          return Uri.parse("https://music.youtube.com/watch?v=$id")
+                          return Uri.parse("https://music.youtube.com/watch?v=${ssp.substringBefore("?")}")
                       }
-
                       val prefix = if (host.isNotBlank() && !host.contains("youtube.com")) "/$host" else ""
                       val normalizedPath = (prefix + path).ifBlank { "/" }
-                      val rebuilt = "https://music.youtube.com$normalizedPath" + if (!query.isNullOrBlank()) "?$query" else ""
-                      return Uri.parse(rebuilt)
+                      return Uri.parse("https://music.youtube.com$normalizedPath" + if (!query.isNullOrBlank()) "?$query" else "")
                   }
-
                   return raw
               }
 
@@ -473,12 +813,10 @@ jobs:
                   if (extras == null) return null
                   val raw = extras.getString(SearchManager.QUERY)
                   if (!raw.isNullOrBlank()) return raw.trim()
-
                   val title = extras.getString(MediaStore.EXTRA_MEDIA_TITLE).orEmpty().trim()
                   val artist = extras.getString(MediaStore.EXTRA_MEDIA_ARTIST).orEmpty().trim()
                   val album = extras.getString(MediaStore.EXTRA_MEDIA_ALBUM).orEmpty().trim()
-                  val combined = listOf(title, artist, album).filter { it.isNotEmpty() }.joinToString(" ")
-                  return combined.ifBlank { null }
+                  return listOf(title, artist, album).filter { it.isNotEmpty() }.joinToString(" ").ifBlank { null }
               }
 
               fun launchBitChordApp(context: Context) {
@@ -492,10 +830,7 @@ jobs:
                           return
                       } catch (_: Exception) {}
                   }
-                  runShizukuShell(
-                      context,
-                      "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
-                  )
+                  runShizukuShell(context, "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1")
               }
 
               fun dispatchUrlToBitChord(context: Context, uri: Uri, armPlay: Boolean = true) {
@@ -520,8 +855,7 @@ jobs:
                   val targetPkg = resolveTargetPackage(context) ?: return
                   armAutoPlay(context)
                   if (!query.isNullOrBlank()) {
-                      val searchUri = Uri.parse(buildSearchUrl(query))
-                      dispatchUrlToBitChord(context, searchUri, armPlay = true)
+                      dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(query)), armPlay = true)
                   } else {
                       launchBitChordApp(context)
                   }
@@ -534,12 +868,9 @@ jobs:
               ) {
                   if (BitChordMediaListenerService.dispatchTransport(command)) {
                       val cached = getLastTrack(context)
-                      if (cached.first.isNotBlank()) {
-                          onMetadataUpdated?.invoke(cached.first, cached.second)
-                      }
+                      if (cached.first.isNotBlank()) onMetadataUpdated?.invoke(cached.first, cached.second)
                       return
                   }
-
                   val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
                   val keyCode = when (command) {
                       "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
@@ -548,7 +879,6 @@ jobs:
                       "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                       else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                   }
-
                   try {
                       val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                       val now = SystemClock.uptimeMillis()
@@ -556,19 +886,12 @@ jobs:
                       audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
                   } catch (_: Exception) {}
 
-                  val shellCmd =
-                      "cmd media_session dispatch --package $targetPkg $command 2>/dev/null || input keyevent $keyCode; " +
-                      "dumpsys media_session | grep -A 25 -i '$targetPkg' | head -n 30"
-
-                  runShizukuShell(context, shellCmd) { output ->
-                      val parsed = parseTrackFromMediaSessionDump(output)
-                      if (parsed != null) {
-                          saveLastTrack(context, parsed.first, parsed.second)
-                          onMetadataUpdated?.invoke(parsed.first, parsed.second)
-                      } else {
-                          val cached = getLastTrack(context)
-                          onMetadataUpdated?.invoke(cached.first, cached.second)
-                      }
+                  runShizukuShell(
+                      context,
+                      "cmd media_session dispatch --package $targetPkg $command 2>/dev/null || input keyevent $keyCode"
+                  ) {
+                      val cached = getLastTrack(context)
+                      if (cached.first.isNotBlank()) onMetadataUpdated?.invoke(cached.first, cached.second)
                   }
               }
 
@@ -577,82 +900,26 @@ jobs:
                   onMetadataUpdated: (String, String) -> Unit
               ) {
                   val live = BitChordMediaListenerService.currentTrack
-                  if (live != null) {
+                  if (live != null && isValidTrackTitle(live.first)) {
                       saveLastTrack(context, live.first, live.second)
                       onMetadataUpdated(live.first, live.second)
                       return
                   }
-
                   val cached = getLastTrack(context)
-                  if (cached.first.isNotBlank()) {
+                  if (cached.first.isNotBlank() && isValidTrackTitle(cached.first)) {
                       onMetadataUpdated(cached.first, cached.second)
                   }
-
-                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
-                  runShizukuShell(context, "dumpsys media_session | grep -A 25 -i '$targetPkg' | head -n 30") { output ->
-                      val parsed = parseTrackFromMediaSessionDump(output)
-                      if (parsed != null) {
-                          saveLastTrack(context, parsed.first, parsed.second)
-                          onMetadataUpdated(parsed.first, parsed.second)
-                      }
-                  }
-              }
-
-              private fun parseTrackFromMediaSessionDump(dump: String): Pair<String, String>? {
-                  if (dump.isBlank()) return null
-                  var title: String? = null
-                  var artist: String? = null
-
-                  val descRegex = Regex("description=([^,\\n\\r]+)")
-                  val metaTitleRegex = Regex("android\\.media\\.metadata\\.TITLE=([^,\\n\\r]+)")
-                  val metaArtistRegex = Regex("android\\.media\\.metadata\\.ARTIST=([^,\\n\\r]+)")
-
-                  metaTitleRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let {
-                      if (it.isNotBlank() && it != "null") title = it
-                  }
-                  if (title == null) {
-                      descRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let { rawDesc ->
-                          if (rawDesc.isNotBlank() && rawDesc != "null") {
-                              val parts = rawDesc.split(",").map { s -> s.trim() }.filter { s -> s.isNotEmpty() }
-                              if (parts.isNotEmpty()) title = parts[0]
-                              if (parts.size > 1 && artist == null) artist = parts[1]
-                          }
-                      }
-                  }
-                  metaArtistRegex.find(dump)?.groupValues?.getOrNull(1)?.trim()?.let {
-                      if (it.isNotBlank() && it != "null") artist = it
-                  }
-
-                  val finalTitle = title ?: return null
-                  return Pair(finalTitle, artist ?: "")
               }
 
               fun saveLastTrack(context: Context, title: String, artist: String) {
                   val cleanTitle = title.trim()
-                  if (cleanTitle.isBlank()) return
+                  if (!isValidTrackTitle(cleanTitle)) return
                   val cleanArtist = artist.trim()
-
-                  val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                  prefs.edit()
+                  context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                      .edit()
                       .putString(KEY_LAST_TRACK, cleanTitle)
                       .putString(KEY_LAST_ARTIST, cleanArtist)
                       .apply()
-              }
-
-              fun storeRecommendedList(context: Context, entries: List<TrackEntry>) {
-                  val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                  val outArr = JSONArray()
-                  for (t in entries.take(12)) {
-                      if (t.title.isBlank()) continue
-                      val obj = JSONObject()
-                      obj.put("title", t.title.trim())
-                      obj.put("artist", t.artist.trim())
-                      obj.put("query", t.query.ifBlank { "${t.title} ${t.artist}".trim() })
-                      outArr.put(obj)
-                  }
-                  if (outArr.length() > 0) {
-                      prefs.edit().putString(KEY_HISTORY_JSON, outArr.toString()).apply()
-                  }
               }
 
               fun getLastTrack(context: Context): Pair<String, String> {
@@ -665,208 +932,33 @@ jobs:
               fun getRecommendedTracks(context: Context): List<TrackEntry> {
                   val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                   val raw = prefs.getString(KEY_HISTORY_JSON, null)
-                  if (!raw.isNullOrBlank()) {
+                  if (raw != null) {
                       try {
                           val arr = JSONArray(raw)
                           val list = mutableListOf<TrackEntry>()
                           for (i in 0 until arr.length()) {
                               val o = arr.getJSONObject(i)
-                              val title = o.optString("title").trim()
-                              if (title.isNotBlank()) {
-                                  list.add(
-                                      TrackEntry(
-                                          title,
-                                          o.optString("artist").trim(),
-                                          o.optString("query").trim()
-                                      )
+                              val title = o.optString("title")
+                              if (!isValidTrackTitle(title)) continue
+                              list.add(
+                                  TrackEntry(
+                                      title,
+                                      o.optString("artist"),
+                                      o.optString("query"),
+                                      o.optString("videoId"),
+                                      o.optString("iconUrl")
                                   )
-                              }
+                              )
                           }
                           if (list.isNotEmpty()) return list
                       } catch (_: Exception) {}
                   }
                   return listOf(
-                      TrackEntry("No Surprises", "Radiohead", "No Surprises Radiohead"),
-                      TrackEntry("Nightcall", "Kavinsky", "Nightcall Kavinsky"),
-                      TrackEntry("Jhaag", "Chaar Diwaari", "Jhaag Chaar Diwaari"),
-                      TrackEntry("Just the Two of Us", "Grover Washington, Jr. & Bill Withers", "Just the Two of Us Grover Washington Jr"),
-                      TrackEntry("Slow Dancing in the Dark", "Joji", "Slow Dancing in the Dark Joji")
+                      TrackEntry("No Surprises", "Radiohead", "No Surprises Radiohead", "u5CVsCnxyXg"),
+                      TrackEntry("Nightcall", "Kavinsky", "Nightcall Kavinsky", "MV_3Dpw-BRY"),
+                      TrackEntry("Just the Two of Us", "Grover Washington, Jr.", "Just the Two of Us Grover Washington Jr", "6POZlJFEzgY"),
+                      TrackEntry("Slow Dancing in the Dark", "Joji", "Slow Dancing in the Dark Joji", "K3Qzzggn--s")
                   )
-              }
-
-              private fun collectStrings(node: Any?, out: MutableList<String>, depth: Int = 0) {
-                  if (node == null || depth > 25 || out.size > 400) return
-                  when (node) {
-                      is JSONObject -> {
-                          val keys = node.keys()
-                          while (keys.hasNext()) {
-                              collectStrings(node.opt(keys.next()), out, depth + 1)
-                          }
-                      }
-                      is JSONArray -> {
-                          for (i in 0 until node.length()) {
-                              collectStrings(node.opt(i), out, depth + 1)
-                          }
-                      }
-                      is String -> {
-                          val s = node.trim()
-                          if (s.isNotEmpty() && s.length <= 120) {
-                              out.add(s)
-                          }
-                      }
-                  }
-              }
-
-              private fun parseSpeedDialFromBrowseJson(rawJson: String): List<TrackEntry> {
-                  val root = JSONObject(rawJson)
-                  val strings = mutableListOf<String>()
-                  collectStrings(root, strings, 0)
-
-                  val ignoreSet = setOf(
-                      "Home", "Explore", "Library", "Speed dial", "Quick picks",
-                      "Listen again", "Play all", "Shuffle all", "Add to queue",
-                      "Save to library", "Share", "Go to artist", "Go to album",
-                      "YouTube Music", "Sign in", "Search"
-                  )
-
-                  val entries = mutableListOf<TrackEntry>()
-                  val seen = HashSet<String>()
-                  var i = 0
-                  while (i < strings.size && entries.size < 10) {
-                      val candidate = strings[i]
-                      if (candidate !in ignoreSet &&
-                          !candidate.startsWith("http") &&
-                          !candidate.contains("FEmusic") &&
-                          !candidate.contains("MPREb_") &&
-                          !candidate.contains("OLAK5uy_") &&
-                          candidate.length in 2..80
-                      ) {
-                          val next = if (i + 1 < strings.size) strings[i + 1] else ""
-                          val artistCandidate = if (next.isNotBlank() &&
-                              next !in ignoreSet &&
-                              !next.startsWith("http") &&
-                              next.length in 2..60 &&
-                              !next.endsWith("plays") &&
-                              !next.endsWith("views")
-                          ) next else "Speed Dial"
-
-                          val key = candidate.lowercase()
-                          if (key !in seen) {
-                              seen.add(key)
-                              val q = if (artistCandidate != "Speed Dial") "$candidate $artistCandidate" else candidate
-                              entries.add(TrackEntry(candidate, artistCandidate, q))
-                              if (artistCandidate != "Speed Dial") i++
-                          }
-                      }
-                      i++
-                  }
-                  return entries
-              }
-
-              fun fetchYtmSpeedDialOrSuggestions(
-                  context: Context,
-                  seedQuery: String = "music",
-                  onDone: ((String, List<TrackEntry>) -> Unit)? = null
-              ) {
-                  val appContext = context.applicationContext
-                  val cookie = getYtmCookie(appContext)
-                  val sapisidAuth = if (cookie.isNotBlank()) buildSapisidAuthHeader(cookie) else null
-
-                  Thread {
-                      if (cookie.isNotBlank() && sapisidAuth != null) {
-                          try {
-                              val url = URL("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
-                              val conn = (url.openConnection() as HttpURLConnection).apply {
-                                  connectTimeout = 4000
-                                  readTimeout = 4000
-                                  requestMethod = "POST"
-                                  doOutput = true
-                                  setRequestProperty("Content-Type", "application/json")
-                                  setRequestProperty("Cookie", cookie)
-                                  setRequestProperty("Authorization", sapisidAuth)
-                                  setRequestProperty("Origin", "https://music.youtube.com")
-                                  setRequestProperty("Referer", "https://music.youtube.com/")
-                                  setRequestProperty("X-Goog-AuthUser", "0")
-                                  setRequestProperty(
-                                      "User-Agent",
-                                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                                  )
-                              }
-                              val payload = JSONObject().apply {
-                                  put("browseId", "FEmusic_home")
-                                  put("context", JSONObject().apply {
-                                      put("client", JSONObject().apply {
-                                          put("clientName", "WEB_REMIX")
-                                          put("clientVersion", "1.20261201.01.00")
-                                      })
-                                  })
-                              }
-                              conn.outputStream.use { os ->
-                                  os.write(payload.toString().toByteArray(Charsets.UTF_8))
-                              }
-                              val code = conn.responseCode
-                              if (code in 200..299) {
-                                  val body = conn.inputStream.bufferedReader().use { it.readText() }
-                                  conn.disconnect()
-                                  val parsed = parseSpeedDialFromBrowseJson(body)
-                                  if (parsed.isNotEmpty()) {
-                                      storeRecommendedList(appContext, parsed)
-                                      Handler(Looper.getMainLooper()).post {
-                                          onDone?.invoke("Loaded ${parsed.size} items from your YT Music Speed Dial", parsed)
-                                      }
-                                      return@Thread
-                                  }
-                              } else {
-                                  conn.disconnect()
-                              }
-                          } catch (_: Exception) {}
-                      }
-
-                      // Fallback to public YouTube suggestions if no cookie/auth or request failed
-                      try {
-                          val encoded = URLEncoder.encode(seedQuery, "UTF-8")
-                          val url = URL(
-                              "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&q=$encoded"
-                          )
-                          val conn = (url.openConnection() as HttpURLConnection).apply {
-                              connectTimeout = 2500
-                              readTimeout = 2500
-                              requestMethod = "GET"
-                          }
-                          val body = conn.inputStream.bufferedReader().use { it.readText() }
-                          conn.disconnect()
-
-                          val jsonStart = body.indexOf('[')
-                          val jsonEnd = body.lastIndexOf(']')
-                          if (jsonStart >= 0 && jsonEnd > jsonStart) {
-                              val arr = JSONArray(body.substring(jsonStart, jsonEnd + 1))
-                              val suggestions = arr.optJSONArray(1)
-                              if (suggestions != null) {
-                                  val fetched = mutableListOf<TrackEntry>()
-                                  for (idx in 0 until suggestions.length()) {
-                                      val itemArr = suggestions.optJSONArray(idx)
-                                      val phrase = itemArr?.optString(0)?.trim().orEmpty()
-                                      if (phrase.isNotBlank()) {
-                                          fetched.add(TrackEntry(phrase, "YouTube Music", phrase))
-                                      }
-                                  }
-                                  if (fetched.isNotEmpty()) {
-                                      storeRecommendedList(appContext, fetched)
-                                      val msg = if (cookie.isNotBlank() && sapisidAuth == null) {
-                                          "Cookie saved (SAPISID missing). Used ${fetched.size} public suggestions."
-                                      } else {
-                                          "Loaded ${fetched.size} public YT Music suggestions."
-                                      }
-                                      Handler(Looper.getMainLooper()).post { onDone?.invoke(msg, fetched) }
-                                      return@Thread
-                                  }
-                              }
-                          }
-                      } catch (_: Exception) {}
-
-                      val fallback = getRecommendedTracks(appContext)
-                      Handler(Looper.getMainLooper()).post { onDone?.invoke("Using cached/default tracks.", fallback) }
-                  }.start()
               }
 
               fun sendMediaKey(context: Context, keyCode: Int) {
@@ -897,7 +989,6 @@ jobs:
                       onComplete?.invoke("Shizuku not ready.")
                       return
                   }
-
                   val appContext = context.applicationContext
                   val args = Shizuku.UserServiceArgs(
                       ComponentName(appContext.packageName, ShellService::class.java.name)
@@ -909,7 +1000,6 @@ jobs:
 
                   val handler = Handler(Looper.getMainLooper())
                   val finished = AtomicBoolean(false)
-
                   lateinit var conn: ServiceConnection
                   val timeout = Runnable {
                       if (finished.compareAndSet(false, true)) {
@@ -917,13 +1007,11 @@ jobs:
                           onComplete?.invoke("Timed out waiting for Shizuku service.")
                       }
                   }
-
                   conn = object : ServiceConnection {
                       override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                           Thread {
                               val out = try {
-                                  val shell = IShellService.Stub.asInterface(service)
-                                  shell.exec(command)
+                                  IShellService.Stub.asInterface(service).exec(command)
                               } catch (e: Exception) {
                                   "error: ${e.message}"
                               }
@@ -934,13 +1022,11 @@ jobs:
                               }
                           }.start()
                       }
-
                       override fun onServiceDisconnected(name: ComponentName?) {
                           handler.removeCallbacks(timeout)
                           finished.set(true)
                       }
                   }
-
                   handler.postDelayed(timeout, 3000L)
                   try {
                       Shizuku.bindUserService(args, conn)
@@ -990,14 +1076,9 @@ jobs:
               private var activeController: MediaController? = null
 
               companion object {
-                  @Volatile
-                  var instance: BitChordMediaListenerService? = null
-
-                  @Volatile
-                  var currentTrack: Pair<String, String>? = null
-
-                  @Volatile
-                  var isPlaying: Boolean = false
+                  @Volatile var instance: BitChordMediaListenerService? = null
+                  @Volatile var currentTrack: Pair<String, String>? = null
+                  @Volatile var isPlaying: Boolean = false
 
                   fun dispatchTransport(command: String): Boolean {
                       val ctrl = instance?.activeController ?: return false
@@ -1026,7 +1107,6 @@ jobs:
                   override fun onMetadataChanged(metadata: MediaMetadata?) {
                       publishMetadata(metadata)
                   }
-
                   override fun onPlaybackStateChanged(state: PlaybackState?) {
                       isPlaying = state?.state == PlaybackState.STATE_PLAYING
                       BitChordAutoMediaService.syncFromListener(isPlaying)
@@ -1073,7 +1153,7 @@ jobs:
                   if (metadata == null) return
                   val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
                   val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
-                  if (title.isNotBlank()) {
+                  if (BridgeConfig.isValidTrackTitle(title)) {
                       currentTrack = Pair(title, artist)
                       BridgeConfig.saveLastTrack(this, title, artist)
                       BitChordAutoMediaService.syncMetadataFromListener(title, artist)
@@ -1094,6 +1174,8 @@ jobs:
           package com.google.android.apps.youtube.music
 
           import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
           import android.net.Uri
           import android.os.Bundle
           import android.support.v4.media.MediaBrowserCompat
@@ -1108,18 +1190,14 @@ jobs:
 
               private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
-              @Volatile
-              private var lastSuggestionsRefreshMs = 0L
+              @Volatile private var lastRefreshMs = 0L
 
               companion object {
-                  @Volatile
-                  private var activeService: BitChordAutoMediaService? = null
+                  @Volatile private var activeService: BitChordAutoMediaService? = null
 
                   fun syncMetadataFromListener(title: String, artist: String) {
                       activeService?.let { svc ->
-                          svc.mediaSession?.let { session ->
-                              svc.updateMetadataInternal(session, title, artist)
-                          }
+                          svc.mediaSession?.let { svc.updateMetadataInternal(it, title, artist) }
                       }
                   }
 
@@ -1135,6 +1213,19 @@ jobs:
                   "com.google.android.apps.youtube.music"
               )
 
+              private fun drawableToBitmap(resId: Int): Bitmap? {
+                  return try {
+                      val d = getDrawable(resId) ?: return null
+                      val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+                      val canvas = Canvas(bmp)
+                      d.setBounds(0, 0, canvas.width, canvas.height)
+                      d.draw(canvas)
+                      bmp
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
               override fun onCreate() {
                   super.onCreate()
                   activeService = this
@@ -1145,11 +1236,8 @@ jobs:
                                   MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
                           )
                           setCallback(sessionCallback)
-                          val live = BitChordMediaListenerService.currentTrack
-                          val initial = live ?: BridgeConfig.getLastTrack(this@BitChordAutoMediaService)
-                          if (initial.first.isNotBlank()) {
-                              updateMetadataInternal(this, initial.first, initial.second)
-                          }
+                          val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this@BitChordAutoMediaService)
+                          if (live.first.isNotBlank()) updateMetadataInternal(this, live.first, live.second)
                           val initState = if (BitChordMediaListenerService.isPlaying) {
                               PlaybackStateCompat.STATE_PLAYING
                           } else {
@@ -1160,30 +1248,7 @@ jobs:
                       }
                       mediaSession = session
                       sessionToken = session.sessionToken
-                      syncTrackMetadata()
                   } catch (_: Exception) {}
-              }
-
-              private fun syncTrackMetadata() {
-                  BridgeConfig.refreshBitChordMetadata(this) { title, artist ->
-                      if (title.isNotBlank()) {
-                          mediaSession?.let { updateMetadataInternal(it, title, artist) }
-                      }
-                  }
-              }
-
-              private fun maybeRefreshYtmSuggestions() {
-                  val now = System.currentTimeMillis()
-                  if (now - lastSuggestionsRefreshMs < 15 * 60 * 1000L) return
-                  lastSuggestionsRefreshMs = now
-                  val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                  val seed = if (live.first.isNotBlank()) live.first else "music"
-                  BridgeConfig.fetchYtmSpeedDialOrSuggestions(this, seed) { _, _ ->
-                      try {
-                          notifyChildrenChanged("folder_recommended")
-                          notifyChildrenChanged("bitchord_root")
-                      } catch (_: Exception) {}
-                  }
               }
 
               private fun updateMetadataInternal(session: MediaSessionCompat, title: String, artist: String) {
@@ -1196,6 +1261,15 @@ jobs:
                   } catch (_: Exception) {}
               }
 
+              private fun maybeRefreshSpeedDial() {
+                  val now = System.currentTimeMillis()
+                  if (now - lastRefreshMs < 15 * 60 * 1000L) return
+                  lastRefreshMs = now
+                  BridgeConfig.fetchSpeedDial(this) {
+                      try { notifyChildrenChanged("bitchord_root") } catch (_: Exception) {}
+                  }
+              }
+
               private val sessionCallback = object : MediaSessionCompat.Callback() {
                   override fun onPlay() {
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
@@ -1203,33 +1277,28 @@ jobs:
                           if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a) }
                       }
                   }
-
                   override fun onPause() {
                       updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
                       BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
                           if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a) }
                       }
                   }
-
                   override fun onStop() {
                       updatePlaybackState(PlaybackStateCompat.STATE_STOPPED)
                       BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
                           if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a) }
                       }
                   }
-
                   override fun onSkipToNext() {
                       BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "next") { t, a ->
                           if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a) }
                       }
                   }
-
                   override fun onSkipToPrevious() {
                       BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "previous") { t, a ->
                           if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a) }
                       }
                   }
-
                   override fun onPlayFromSearch(query: String?, extras: Bundle?) {
                       val resolved = if (!query.isNullOrBlank()) query else BridgeConfig.extractQueryFromExtras(extras)
                       if (resolved.isNullOrBlank()) {
@@ -1239,7 +1308,6 @@ jobs:
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                       BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, resolved)
                   }
-
                   override fun onPlayFromUri(uri: Uri?, extras: Bundle?) {
                       if (uri != null) {
                           updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
@@ -1248,7 +1316,6 @@ jobs:
                           BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
                       }
                   }
-
                   override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                       when {
                           mediaId == "open_bitchord" || mediaId.isNullOrBlank() -> {
@@ -1267,10 +1334,19 @@ jobs:
                           }
                           mediaId == "action_next" -> onSkipToNext()
                           mediaId == "action_prev" -> onSkipToPrevious()
-                          mediaId.startsWith("rec:") -> {
-                              val query = mediaId.removePrefix("rec:")
+                          mediaId.startsWith("vid:") -> {
+                              val id = mediaId.removePrefix("vid:")
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                              BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, query)
+                              BridgeConfig.dispatchUrlToBitChord(
+                                  this@BitChordAutoMediaService,
+                                  Uri.parse("https://music.youtube.com/watch?v=$id"),
+                                  armPlay = true
+                              )
+                          }
+                          mediaId.startsWith("rec:") -> {
+                              val q = mediaId.removePrefix("rec:")
+                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                              BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, q)
                           }
                           mediaId.startsWith("http") -> {
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
@@ -1282,31 +1358,15 @@ jobs:
                           }
                       }
                   }
-
                   override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
                       val event: KeyEvent? = mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
                       if (event != null && event.action == KeyEvent.ACTION_DOWN) {
                           when (event.keyCode) {
-                              KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                                  onPlayFromMediaId("action_toggle_play_pause", null)
-                                  return true
-                              }
-                              KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                                  onPlay()
-                                  return true
-                              }
-                              KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                                  onPause()
-                                  return true
-                              }
-                              KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                                  onSkipToNext()
-                                  return true
-                              }
-                              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                                  onSkipToPrevious()
-                                  return true
-                              }
+                              KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { onPlayFromMediaId("action_toggle_play_pause", null); return true }
+                              KeyEvent.KEYCODE_MEDIA_PLAY -> { onPlay(); return true }
+                              KeyEvent.KEYCODE_MEDIA_PAUSE -> { onPause(); return true }
+                              KeyEvent.KEYCODE_MEDIA_NEXT -> { onSkipToNext(); return true }
+                              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { onSkipToPrevious(); return true }
                           }
                       }
                       return super.onMediaButtonEvent(mediaButtonEvent)
@@ -1314,8 +1374,7 @@ jobs:
               }
 
               private fun updatePlaybackState(state: Int) {
-                  val session = mediaSession ?: return
-                  updatePlaybackStateInternal(session, state)
+                  mediaSession?.let { updatePlaybackStateInternal(it, state) }
               }
 
               private fun updatePlaybackStateInternal(session: MediaSessionCompat, state: Int) {
@@ -1327,12 +1386,12 @@ jobs:
                       PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                       PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                       PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH
-
-                  val playbackState = PlaybackStateCompat.Builder()
-                      .setActions(actions)
-                      .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
-                      .build()
-                  session.setPlaybackState(playbackState)
+                  session.setPlaybackState(
+                      PlaybackStateCompat.Builder()
+                          .setActions(actions)
+                          .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                          .build()
+                  )
               }
 
               override fun onGetRoot(
@@ -1344,64 +1403,48 @@ jobs:
                       BridgeConfig.launchBitChordApp(this)
                       return null
                   }
-                  return try {
-                      if (clientPackageName in allowedClients) {
-                          BrowserRoot("bitchord_root", null)
-                      } else {
-                          null
-                      }
-                  } catch (_: Exception) {
-                      null
-                  }
+                  return if (clientPackageName in allowedClients) BrowserRoot("bitchord_root", null) else null
               }
 
               override fun onLoadChildren(
                   parentId: String,
                   result: Result<MutableList<MediaBrowserCompat.MediaItem>>
               ) {
-                  syncTrackMetadata()
-                  maybeRefreshYtmSuggestions()
+                  maybeRefreshSpeedDial()
                   val list = mutableListOf<MediaBrowserCompat.MediaItem>()
 
-                  fun addPlayable(id: String, title: String, subtitle: String) {
+                  fun addAction(id: String, title: String, subtitle: String, iconRes: Int) {
                       val desc = MediaDescriptionCompat.Builder()
                           .setMediaId(id)
                           .setTitle(title)
                           .setSubtitle(subtitle)
+                          .setIconBitmap(drawableToBitmap(iconRes))
                           .build()
                       list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
                   }
 
-                  fun addBrowsable(id: String, title: String, subtitle: String) {
-                      val desc = MediaDescriptionCompat.Builder()
-                          .setMediaId(id)
-                          .setTitle(title)
-                          .setSubtitle(subtitle)
-                          .build()
-                      list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_BROWSABLE))
-                  }
-
-                  if (parentId == "folder_recommended") {
-                      for (track in BridgeConfig.getRecommendedTracks(this)) {
-                          addPlayable("rec:${track.query}", track.title, track.artist)
-                      }
-                      result.sendResult(list)
-                      return
-                  }
-
-                  addPlayable("open_bitchord", "Open BitChord", "Launch BitChord player")
+                  addAction("open_bitchord", "Open BitChord", "Launch BitChord player", R.drawable.ic_action_open)
                   val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
                   if (live.first.isNotBlank()) {
-                      addPlayable("action_toggle_play_pause", live.first, if (live.second.isNotBlank()) "${live.second} • Play/Pause" else "Play / Pause")
+                      addAction("action_toggle_play_pause", live.first, live.second.ifBlank { "Play / Pause" }, R.drawable.ic_action_play_pause)
                   } else {
-                      addPlayable("action_toggle_play_pause", "Play / Pause", "Control BitChord playback")
+                      addAction("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback", R.drawable.ic_action_play_pause)
                   }
-                  addBrowsable("folder_recommended", "Recommended for you", "Speed dial & suggested songs")
-                  addPlayable("action_next", "Next Track", "Skip to next track")
-                  addPlayable("action_prev", "Previous Track", "Previous track")
+                  addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
+                  addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
 
-                  for (track in BridgeConfig.getRecommendedTracks(this).take(4)) {
-                      addPlayable("rec:${track.query}", track.title, track.artist)
+                  for (track in BridgeConfig.getRecommendedTracks(this).take(8)) {
+                      val mediaId = if (track.videoId.isNotBlank()) "vid:${track.videoId}" else "rec:${track.query}"
+                      val builder = MediaDescriptionCompat.Builder()
+                          .setMediaId(mediaId)
+                          .setTitle(track.title)
+                          .setSubtitle(track.artist)
+                      if (track.iconUrl.isNotBlank()) {
+                          builder.setIconUri(Uri.parse(track.iconUrl))
+                      } else {
+                          builder.setIconBitmap(drawableToBitmap(R.drawable.ic_action_open))
+                      }
+                      list.add(MediaBrowserCompat.MediaItem(builder.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
                   }
 
                   result.sendResult(list)
@@ -1430,45 +1473,32 @@ jobs:
           import android.widget.Toast
 
           class RedirectActivity : Activity() {
-
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
                   val targetPkg = BridgeConfig.resolveTargetPackage(this)
                   if (targetPkg == null) {
                       Toast.makeText(this, "BitChord is not installed", Toast.LENGTH_SHORT).show()
                       finish()
                       return
                   }
-
                   val action = intent?.action
                   val dataUri = intent?.data
-
                   when {
-                      dataUri != null -> {
-                          BridgeConfig.dispatchUrlToBitChord(this, dataUri, armPlay = true)
-                      }
+                      dataUri != null -> BridgeConfig.dispatchUrlToBitChord(this, dataUri, armPlay = true)
                       action == Intent.ACTION_SEND -> {
                           val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
                           val foundUrl = Regex("https?://\\S+").find(shared)?.value
-                          if (foundUrl != null) {
-                              BridgeConfig.dispatchUrlToBitChord(this, Uri.parse(foundUrl), armPlay = true)
-                          } else {
-                              BridgeConfig.dispatchSearchToBitChord(this, shared.ifBlank { null })
-                          }
+                          if (foundUrl != null) BridgeConfig.dispatchUrlToBitChord(this, Uri.parse(foundUrl), armPlay = true)
+                          else BridgeConfig.dispatchSearchToBitChord(this, shared.ifBlank { null })
                       }
                       action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
                       action == Intent.ACTION_SEARCH ||
                       action == MediaStore.INTENT_ACTION_MEDIA_SEARCH ||
                       action == "com.google.android.gms.actions.SEARCH_ACTION" -> {
-                          val query = BridgeConfig.extractQueryFromExtras(intent?.extras)
-                          BridgeConfig.dispatchSearchToBitChord(this, query)
+                          BridgeConfig.dispatchSearchToBitChord(this, BridgeConfig.extractQueryFromExtras(intent?.extras))
                       }
-                      else -> {
-                          BridgeConfig.launchBitChordApp(this)
-                      }
+                      else -> BridgeConfig.launchBitChordApp(this)
                   }
-
                   finish()
               }
           }
@@ -1482,21 +1512,16 @@ jobs:
           import android.view.accessibility.AccessibilityNodeInfo
 
           class BitChordAutoPlayService : AccessibilityService() {
-
               private val playLabels = setOf("play", "play all", "play song", "play now")
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {
                   if (!BridgeConfig.isAutoPlayArmed(this)) return
                   val root = rootInActiveWindow ?: return
-                  val target = findPlayButton(root, 0)
-                  if (target != null) {
-                      var clickable: AccessibilityNodeInfo? = target
-                      while (clickable != null && !clickable.isClickable) {
-                          clickable = clickable.parent
-                      }
-                      if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                          BridgeConfig.disarmAutoPlay(this)
-                      }
+                  val target = findPlayButton(root, 0) ?: return
+                  var clickable: AccessibilityNodeInfo? = target
+                  while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+                  if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                      BridgeConfig.disarmAutoPlay(this)
                   }
               }
 
@@ -1504,13 +1529,10 @@ jobs:
                   if (depth > 20) return null
                   val desc = node.contentDescription?.toString()?.trim()?.lowercase()
                   val text = node.text?.toString()?.trim()?.lowercase()
-                  if (desc in playLabels || text in playLabels) {
-                      return node
-                  }
+                  if (desc in playLabels || text in playLabels) return node
                   for (i in 0 until node.childCount) {
                       val child = node.getChild(i) ?: continue
-                      val match = findPlayButton(child, depth + 1)
-                      if (match != null) return match
+                      findPlayButton(child, depth + 1)?.let { return it }
                   }
                   return null
               }
@@ -1528,10 +1550,8 @@ jobs:
           import android.net.Uri
           import android.os.Bundle
           import android.provider.Settings
-          import android.text.InputType
           import android.view.KeyEvent
           import android.widget.Button
-          import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
@@ -1541,33 +1561,19 @@ jobs:
 
               private lateinit var statusText: TextView
               private lateinit var logText: TextView
-              private lateinit var cookieInput: EditText
 
               private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-                  runOnUiThread {
-                      logText.text = "Shizuku binder connected."
-                      refreshStatus()
-                  }
+                  runOnUiThread { logText.text = "Shizuku binder connected."; refreshStatus() }
               }
-
               private val binderDeadListener = Shizuku.OnBinderDeadListener {
+                  runOnUiThread { logText.text = "Shizuku binder disconnected."; refreshStatus() }
+              }
+              private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
                   runOnUiThread {
-                      logText.text = "Shizuku binder disconnected."
+                      logText.text = if (grantResult == PackageManager.PERMISSION_GRANTED) "Shizuku permission granted." else "Shizuku permission denied."
                       refreshStatus()
                   }
               }
-
-              private val shizukuPermissionListener =
-                  Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-                      runOnUiThread {
-                          logText.text = if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                              "Shizuku permission granted."
-                          } else {
-                              "Shizuku permission denied."
-                          }
-                          refreshStatus()
-                      }
-                  }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -1578,42 +1584,32 @@ jobs:
                       setPadding(pad, pad * 2, pad, pad)
                   }
 
-                  val title = TextView(this).apply {
+                  root.addView(TextView(this).apply {
                       text = "YouTube Music → BitChord Bridge"
                       textSize = 20f
                       setPadding(0, 0, 0, pad)
-                  }
-                  statusText = TextView(this).apply {
-                      textSize = 14f
-                      setPadding(0, 0, 0, pad)
-                  }
+                  })
 
-                  cookieInput = EditText(this).apply {
-                      hint = "Paste music.youtube.com Cookie header here"
-                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                      setText(BridgeConfig.getYtmCookie(this@SetupActivity))
-                  }
-
-                  logText = TextView(this).apply {
-                      textSize = 12f
-                      setPadding(0, pad, 0, 0)
-                  }
-
-                  root.addView(title)
+                  statusText = TextView(this).apply { textSize = 14f; setPadding(0, 0, 0, pad) }
+                  logText = TextView(this).apply { textSize = 12f; setPadding(0, pad, 0, 0) }
                   root.addView(statusText)
 
-                  root.addView(makeButton("1. Grant Shizuku Permission") {
-                      try {
-                          if (!Shizuku.pingBinder()) {
-                              logText.text = "Shizuku binder not received yet. Open Shizuku, ensure it is running, then reopen this app."
-                          } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                              logText.text = "Shizuku permission already granted."
-                          } else {
-                              Shizuku.requestPermission(1001)
-                          }
-                      } catch (e: Exception) {
-                          logText.text = "Shizuku error: ${e.message}"
+                  root.addView(makeButton("Sign in to YT Music (Auto-Capture Cookies)") {
+                      startActivity(Intent(this, YtmLoginActivity::class.java))
+                  })
+
+                  root.addView(makeButton("Fetch Speed Dial Now") {
+                      logText.text = "Fetching Speed Dial from FEmusic_home..."
+                      BridgeConfig.fetchSpeedDial(this) { items ->
+                          val preview = items.take(6).joinToString("\n") { "• ${it.title} — ${it.artist}" }
+                          logText.text = "Loaded ${items.size} Speed Dial tracks:\n$preview"
                       }
+                  })
+
+                  root.addView(makeButton("1. Grant Shizuku Permission") {
+                      if (!Shizuku.pingBinder()) logText.text = "Shizuku not running."
+                      else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) logText.text = "Shizuku already granted."
+                      else Shizuku.requestPermission(1001)
                   })
 
                   root.addView(makeButton("2. Auto-Bind music.youtube.com via Shizuku") {
@@ -1623,10 +1619,7 @@ jobs:
                           "pm set-app-links --package $packageName 2 music.youtube.com; " +
                           "pm set-app-links-user-selection --user 0 --package $packageName true music.youtube.com; " +
                           "pm get-app-links $packageName"
-                      ) { out ->
-                          logText.text = "Shizuku Output:\n$out"
-                          refreshStatus()
-                      }
+                      ) { out -> logText.text = "Shizuku Output:\n$out"; refreshStatus() }
                   })
 
                   root.addView(makeButton("3. Enable Notification Access (Live Track Metadata)") {
@@ -1634,43 +1627,10 @@ jobs:
                   })
 
                   root.addView(makeButton("4. Open Default Links Settings (Manual Fallback)") {
-                      val intent = Intent(
-                          Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
-                          Uri.parse("package:$packageName")
-                      )
                       try {
-                          startActivity(intent)
+                          startActivity(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.parse("package:$packageName")))
                       } catch (_: Exception) {
                           startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                      }
-                  })
-
-                  root.addView(makeButton("5. Optional: Enable Accessibility Auto-Play") {
-                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                  })
-
-                  root.addView(cookieInput)
-
-                  root.addView(makeButton("Save YT Music Cookie") {
-                      val raw = cookieInput.text?.toString().orEmpty()
-                      BridgeConfig.saveYtmCookie(this, raw)
-                      logText.text = if (BridgeConfig.getYtmCookie(this).isNotBlank()) {
-                          "Saved YT Music cookie (${BridgeConfig.getYtmCookie(this).length} chars)."
-                      } else {
-                          "Cleared YT Music cookie."
-                      }
-                      refreshStatus()
-                  })
-
-                  root.addView(makeButton("Fetch Speed Dial Now") {
-                      val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                      val seed = if (live.first.isNotBlank()) live.first else "music"
-                      logText.text = "Fetching Speed Dial / suggestions..."
-                      BridgeConfig.fetchYtmSpeedDialOrSuggestions(this, seed) { msg, items ->
-                          val preview = items.take(6).joinToString("\n") {
-                              if (it.artist.isNotBlank()) "• ${it.title} (${it.artist})" else "• ${it.title}"
-                          }
-                          logText.text = "$msg\n$preview"
                       }
                   })
 
@@ -1679,39 +1639,18 @@ jobs:
                       logText.text = "Sent MEDIA_PLAY_PAUSE."
                   })
 
-                  root.addView(makeButton("Test Redirect in BitChord") {
-                      val testIntent = Intent(
-                          Intent.ACTION_VIEW,
-                          Uri.parse("https://music.youtube.com/watch?v=u5CVsCnxyXg")
-                      ).apply {
-                          setClass(this@SetupActivity, RedirectActivity::class.java)
-                      }
-                      startActivity(testIntent)
-                  })
-
-                  root.addView(makeButton("Open BitChord") {
-                      BridgeConfig.launchBitChordApp(this)
-                  })
-
+                  root.addView(makeButton("Open BitChord") { BridgeConfig.launchBitChordApp(this) })
                   root.addView(logText)
 
-                  val scroll = ScrollView(this).apply {
-                      fitsSystemWindows = true
-                      addView(root)
-                  }
-                  setContentView(scroll)
+                  setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
 
                   Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
                   Shizuku.addBinderDeadListener(binderDeadListener)
                   Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
-
                   refreshStatus()
               }
 
-              override fun onResume() {
-                  super.onResume()
-                  refreshStatus()
-              }
+              override fun onResume() { super.onResume(); refreshStatus() }
 
               override fun onDestroy() {
                   super.onDestroy()
@@ -1721,61 +1660,32 @@ jobs:
               }
 
               private fun makeButton(label: String, onClick: () -> Unit): Button {
-                  return Button(this).apply {
-                      text = label
-                      isAllCaps = false
-                      setOnClickListener { onClick() }
-                  }
+                  return Button(this).apply { text = label; isAllCaps = false; setOnClickListener { onClick() } }
               }
 
               private fun refreshStatus() {
                   val target = BridgeConfig.resolveTargetPackage(this) ?: "NOT FOUND"
+                  val cookieOk = if (BridgeConfig.getYtmCookie(this).contains("SAPISID")) "Saved (Speed Dial Active)" else "Not Signed In"
                   val shizukuState = try {
                       when {
                           !Shizuku.pingBinder() -> "Not Running"
                           Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "Granted"
                           else -> "Running (Permission Needed)"
                       }
-                  } catch (_: Exception) {
-                      "Unavailable"
-                  }
+                  } catch (_: Exception) { "Unavailable" }
 
-                  val enabledNotif = Settings.Secure.getString(
-                      contentResolver,
-                      "enabled_notification_listeners"
-                  ).orEmpty()
-                  val notifState = if (enabledNotif.contains(BitChordMediaListenerService::class.java.name)) {
-                      "Enabled (Live Metadata)"
-                  } else {
-                      "Disabled (Tap button 3)"
-                  }
-
-                  val enabledServices = Settings.Secure.getString(
-                      contentResolver,
-                      Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-                  ).orEmpty()
-                  val a11yState = if (enabledServices.contains(BitChordAutoPlayService::class.java.name)) {
-                      "Enabled"
-                  } else {
-                      "Disabled (Optional)"
-                  }
-
-                  val cookieStatus = if (BridgeConfig.getYtmCookie(this).isNotBlank()) "Saved" else "Not Set"
+                  val enabledNotif = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+                  val notifState = if (enabledNotif.contains(BitChordMediaListenerService::class.java.name)) "Enabled" else "Disabled"
                   val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                  val trackLabel = if (live.first.isNotBlank()) {
-                      "${live.first} (${live.second.ifBlank { "BitChord" }})"
-                  } else {
-                      "No track playing yet"
-                  }
+                  val trackLabel = if (live.first.isNotBlank()) "${live.first} (${live.second.ifBlank { "BitChord" }})" else "No track playing"
 
                   statusText.text =
                       "Bridge Package: $packageName\n" +
                       "Target App: $target\n" +
+                      "YT Music Cookie: $cookieOk\n" +
                       "Now Playing: $trackLabel\n" +
-                      "YT Music Cookie: $cookieStatus\n" +
                       "Notification Access: $notifState\n" +
-                      "Shizuku: $shizukuState\n" +
-                      "Accessibility Auto-Play: $a11yState"
+                      "Shizuku: $shizukuState"
               }
           }
           EOF
