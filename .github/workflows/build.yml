@@ -1,3 +1,4 @@
+
 name: Build YouTube Music to BitChord Bridge APK
 
 on:
@@ -77,7 +78,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.3-bitchord-speeddial-art"
+                  versionName = "2.4-bitchord-speeddial-bg"
               }
 
               buildFeatures {
@@ -829,42 +830,63 @@ jobs:
                   runShizukuShell(context, "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1")
               }
 
-              fun dispatchUrlToBitChord(context: Context, uri: Uri, armPlay: Boolean = true) {
-                  val targetPkg = resolveTargetPackage(context) ?: return
+              fun dispatchUrlToBitChord(context: Context, uri: Uri, armPlay: Boolean = false) {
+                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
                   val normalized = normalizeToYtmUri(uri)
                   if (armPlay) armAutoPlay(context)
-                  val intent = Intent(Intent.ACTION_VIEW, normalized).apply {
-                      setPackage(targetPkg)
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+                  if (BitChordMediaListenerService.dispatchTransport("play")) {
+                      return
                   }
+
                   try {
-                      context.startActivity(intent)
+                      val mediaSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                          setPackage(targetPkg)
+                          putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Genres.ENTRY_CONTENT_TYPE)
+                          putExtra(SearchManager.QUERY, normalized.toString())
+                      }
+                      context.sendBroadcast(mediaSearch)
                   } catch (_: Exception) {}
 
-                  // Also trigger via Shizuku am start so background launches from Maps aren't dropped
                   val safeUri = normalized.toString().replace("'", "'\\''")
                   runShizukuShell(
                       context,
-                      "am start --user 0 -a android.intent.action.VIEW -d '$safeUri' -p $targetPkg"
+                      "cmd media_session dispatch --package $targetPkg play 2>/dev/null || " +
+                          "am broadcast -a android.intent.action.MEDIA_BUTTON --es query '$safeUri' -p $targetPkg >/dev/null 2>&1"
                   )
               }
 
               fun dispatchSearchToBitChord(context: Context, query: String?) {
-                  val targetPkg = resolveTargetPackage(context) ?: return
-                  armAutoPlay(context)
-                  if (!query.isNullOrBlank()) {
-                      val mediaSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                          setPackage(targetPkg)
-                          putExtra(SearchManager.QUERY, query.trim())
-                          putExtra(MediaStore.EXTRA_MEDIA_TITLE, query.trim())
-                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                      }
-                      try {
-                          context.startActivity(mediaSearch)
-                      } catch (_: Exception) {}
-                      dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(query)), armPlay = true)
-                  } else {
+                  val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
+                  if (query.isNullOrBlank()) {
                       launchBitChordApp(context)
+                      return
+                  }
+
+                  val cleanQuery = query.trim()
+                  try {
+                      val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                          setPackage(targetPkg)
+                          putExtra(SearchManager.QUERY, cleanQuery)
+                          putExtra(MediaStore.EXTRA_MEDIA_TITLE, cleanQuery)
+                      }
+                      context.sendBroadcast(searchIntent)
+                  } catch (_: Exception) {}
+
+                  if (!BitChordMediaListenerService.dispatchTransport("play")) {
+                      try {
+                          val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                          val now = SystemClock.uptimeMillis()
+                          audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+                          audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+                      } catch (_: Exception) {}
+
+                      val safeQuery = cleanQuery.replace("'", "'\\''")
+                      runShizukuShell(
+                          context,
+                          "cmd media_session dispatch --package $targetPkg play 2>/dev/null || " +
+                              "am broadcast -a android.media.action.MEDIA_PLAY_FROM_SEARCH --es query '$safeQuery' -p $targetPkg >/dev/null 2>&1"
+                      )
                   }
               }
 
@@ -1387,14 +1409,12 @@ jobs:
                   override fun onPlayFromUri(uri: Uri?, extras: Bundle?) {
                       if (uri != null) {
                           updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, uri, armPlay = true)
-                      } else {
-                          BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
+                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, uri, armPlay = false)
                       }
                   }
                   override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                       when {
-                          mediaId == "open_bitchord" || mediaId.isNullOrBlank() -> {
+                          mediaId == "open_bitchord" -> {
                               BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
                           }
                           mediaId == "action_toggle_play_pause" -> {
@@ -1410,25 +1430,25 @@ jobs:
                           }
                           mediaId == "action_next" -> onSkipToNext()
                           mediaId == "action_prev" -> onSkipToPrevious()
-                          mediaId.startsWith("vid:") -> {
+                          mediaId?.startsWith("vid:") == true -> {
                               val id = mediaId.removePrefix("vid:")
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                               BridgeConfig.dispatchUrlToBitChord(
                                   this@BitChordAutoMediaService,
                                   Uri.parse("https://music.youtube.com/watch?v=$id"),
-                                  armPlay = true
+                                  armPlay = false
                               )
                           }
-                          mediaId.startsWith("rec:") -> {
+                          mediaId?.startsWith("rec:") == true -> {
                               val q = mediaId.removePrefix("rec:")
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                               BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, q)
                           }
-                          mediaId.startsWith("http") -> {
+                          mediaId?.startsWith("http") == true -> {
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                              BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, Uri.parse(mediaId), armPlay = true)
+                              BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, Uri.parse(mediaId), armPlay = false)
                           }
-                          else -> {
+                          !mediaId.isNullOrBlank() -> {
                               updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                               BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, mediaId)
                           }
