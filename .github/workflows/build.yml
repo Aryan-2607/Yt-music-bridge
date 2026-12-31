@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "1.4-bitchord-auto-bridge"
+                  versionName = "1.5-bitchord-auto-bridge"
               }
 
               buildFeatures {
@@ -576,21 +576,32 @@ jobs:
 
           class BitChordAutoMediaService : MediaBrowserServiceCompat() {
 
-              private lateinit var mediaSession: MediaSessionCompat
+              private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
+
+              private val allowedClients = setOf(
+                  "com.google.android.projection.gearhead",
+                  "com.google.android.apps.maps",
+                  "com.google.android.apps.youtube.music"
+              )
 
               override fun onCreate() {
                   super.onCreate()
-                  mediaSession = MediaSessionCompat(this, "BitChordAutoBridge").apply {
-                      setFlags(
-                          MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
-                          MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
-                      )
-                      setCallback(sessionCallback)
-                      updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
-                      isActive = true
+                  try {
+                      val session = MediaSessionCompat(this, "BitChordAutoBridge").apply {
+                          setFlags(
+                              MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                                  MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+                          )
+                          setCallback(sessionCallback)
+                          updatePlaybackStateInternal(this, PlaybackStateCompat.STATE_PAUSED)
+                          isActive = true
+                      }
+                      mediaSession = session
+                      sessionToken = session.sessionToken
+                  } catch (_: Exception) {
+                      // Avoid crashing if session init fails during background probe
                   }
-                  sessionToken = mediaSession.sessionToken
               }
 
               private val sessionCallback = object : MediaSessionCompat.Callback() {
@@ -634,7 +645,11 @@ jobs:
                   override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                       if (!mediaId.isNullOrBlank() && mediaId.startsWith("http")) {
-                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, android.net.Uri.parse(mediaId), armPlay = true)
+                          BridgeConfig.dispatchUrlToBitChord(
+                              this@BitChordAutoMediaService,
+                              android.net.Uri.parse(mediaId),
+                              armPlay = true
+                          )
                       } else {
                           BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, mediaId)
                       }
@@ -671,6 +686,11 @@ jobs:
               }
 
               private fun updatePlaybackState(state: Int) {
+                  val session = mediaSession ?: return
+                  updatePlaybackStateInternal(session, state)
+              }
+
+              private fun updatePlaybackStateInternal(session: MediaSessionCompat, state: Int) {
                   currentState = state
                   val actions = PlaybackStateCompat.ACTION_PLAY or
                       PlaybackStateCompat.ACTION_PAUSE or
@@ -684,34 +704,49 @@ jobs:
                       .setActions(actions)
                       .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
                       .build()
-                  mediaSession.setPlaybackState(playbackState)
+                  session.setPlaybackState(playbackState)
               }
 
               override fun onGetRoot(
                   clientPackageName: String,
                   clientUid: Int,
                   rootHints: Bundle?
-              ): BrowserRoot {
-                  return BrowserRoot("bitchord_root", null)
+              ): BrowserRoot? {
+                  return try {
+                      if (clientPackageName in allowedClients) {
+                          BrowserRoot("bitchord_root", null)
+                      } else {
+                          null
+                      }
+                  } catch (_: Exception) {
+                      null
+                  }
               }
 
               override fun onLoadChildren(
                   parentId: String,
                   result: Result<MutableList<MediaBrowserCompat.MediaItem>>
               ) {
-                  val items = mutableListOf<MediaBrowserCompat.MediaItem>()
-                  val openDesc = MediaDescriptionCompat.Builder()
-                      .setMediaId("open_bitchord")
-                      .setTitle("Open BitChord")
-                      .setSubtitle("Launch BitChord player")
-                      .build()
-                  items.add(MediaBrowserCompat.MediaItem(openDesc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
-                  result.sendResult(items)
+                  try {
+                      val items = mutableListOf<MediaBrowserCompat.MediaItem>()
+                      val openDesc = MediaDescriptionCompat.Builder()
+                          .setMediaId("open_bitchord")
+                          .setTitle("Open BitChord")
+                          .setSubtitle("Launch BitChord player")
+                          .build()
+                      items.add(MediaBrowserCompat.MediaItem(openDesc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                      result.sendResult(items)
+                  } catch (_: Exception) {
+                      try { result.sendResult(mutableListOf()) } catch (_: Exception) {}
+                  }
               }
 
               override fun onDestroy() {
-                  mediaSession.isActive = false
-                  mediaSession.release()
+                  try {
+                      mediaSession?.isActive = false
+                      mediaSession?.release()
+                  } catch (_: Exception) {}
+                  mediaSession = null
                   super.onDestroy()
               }
           }
