@@ -1317,4 +1317,598 @@ jobs:
               private fun publishMetadata(metadata: MediaMetadata?) {
                   if (metadata == null) return
                   val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
-                  val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST).or
+                  val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty().trim()
+                  val art = (metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                      ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))?.let { scaleSquare(it, 256) }
+
+                  if (art != null) {
+                      currentArtwork = art
+                  } else {
+                      refreshArtworkFromNotifications()
+                  }
+
+                  if (BridgeConfig.isValidTrackTitle(title)) {
+                      currentTrack = Pair(title, artist)
+                      BridgeConfig.saveLastTrack(this, title, artist)
+                      BitChordAutoMediaService.syncMetadataFromListener(title, artist, currentArtwork)
+                  }
+              }
+
+              override fun onListenerDisconnected() {
+                  try { activeController?.unregisterCallback(controllerCallback) } catch (_: Exception) {}
+                  try { mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) } catch (_: Exception) {}
+                  activeController = null
+                  instance = null
+                  super.onListenerDisconnected()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/BitChordAutoMediaService.kt
+          package com.google.android.apps.youtube.music
+
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.net.Uri
+          import android.os.Bundle
+          import android.support.v4.media.MediaBrowserCompat
+          import android.support.v4.media.MediaDescriptionCompat
+          import android.support.v4.media.MediaMetadataCompat
+          import android.support.v4.media.session.MediaSessionCompat
+          import android.support.v4.media.session.PlaybackStateCompat
+          import android.view.KeyEvent
+          import androidx.media.MediaBrowserServiceCompat
+          import java.util.concurrent.ConcurrentHashMap
+
+          class BitChordAutoMediaService : MediaBrowserServiceCompat() {
+
+              private var mediaSession: MediaSessionCompat? = null
+              private var currentState = PlaybackStateCompat.STATE_PAUSED
+              private val browseTrackMap = ConcurrentHashMap<String, TrackEntry>()
+              @Volatile private var lastRefreshMs = 0L
+
+              companion object {
+                  @Volatile private var activeService: BitChordAutoMediaService? = null
+
+                  fun syncMetadataFromListener(title: String, artist: String, artwork: Bitmap? = null) {
+                      activeService?.let { svc ->
+                          svc.mediaSession?.let { svc.updateMetadataInternal(it, title, artist, artwork) }
+                          try { svc.notifyChildrenChanged("bitchord_root") } catch (_: Exception) {}
+                      }
+                  }
+
+                  fun syncFromListener(playing: Boolean) {
+                      activeService?.updatePlaybackState(
+                          if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+                      )
+                  }
+              }
+
+              private val allowedClients = setOf(
+                  "com.google.android.apps.maps",
+                  "com.google.android.apps.youtube.music"
+              )
+
+              private fun drawableToBitmap(resId: Int): Bitmap? {
+                  return try {
+                      val d = getDrawable(resId) ?: return null
+                      val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+                      val canvas = Canvas(bmp)
+                      d.setBounds(0, 0, canvas.width, canvas.height)
+                      d.draw(canvas)
+                      bmp
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  activeService = this
+                  BitChordMediaListenerService.refreshArtworkFromNotifications()
+                  try {
+                      val session = MediaSessionCompat(this, "BitChordAutoBridge").apply {
+                          setFlags(
+                              MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                                  MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+                          )
+                          setCallback(sessionCallback)
+                          val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this@BitChordAutoMediaService)
+                          if (live.first.isNotBlank()) {
+                              updateMetadataInternal(this, live.first, live.second, BitChordMediaListenerService.currentArtwork)
+                          }
+                          val initState = if (BitChordMediaListenerService.isPlaying) {
+                              PlaybackStateCompat.STATE_PLAYING
+                          } else {
+                              PlaybackStateCompat.STATE_PAUSED
+                          }
+                          updatePlaybackStateInternal(this, initState)
+                          isActive = true
+                      }
+                      mediaSession = session
+                      sessionToken = session.sessionToken
+                  } catch (_: Exception) {}
+              }
+
+              private fun updateMetadataInternal(
+                  session: MediaSessionCompat,
+                  title: String,
+                  artist: String,
+                  artwork: Bitmap? = null
+              ) {
+                  try {
+                      val builder = MediaMetadataCompat.Builder()
+                          .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                          .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                      if (artwork != null && !artwork.isRecycled) {
+                          builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artwork)
+                          builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)
+                      }
+                      session.setMetadata(builder.build())
+                  } catch (_: Exception) {}
+              }
+
+              private fun maybeRefreshSpeedDial() {
+                  val now = System.currentTimeMillis()
+                  if (now - lastRefreshMs < 15 * 60 * 1000L) return
+                  lastRefreshMs = now
+                  BridgeConfig.fetchSpeedDial(this) {
+                      try { notifyChildrenChanged("bitchord_root") } catch (_: Exception) {}
+                  }
+              }
+
+              private val sessionCallback = object : MediaSessionCompat.Callback() {
+                  override fun onPlay() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "play") { t, a ->
+                          if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                      }
+                  }
+                  override fun onPause() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_PAUSED)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
+                          if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                      }
+                  }
+                  override fun onStop() {
+                      updatePlaybackState(PlaybackStateCompat.STATE_STOPPED)
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "pause") { t, a ->
+                          if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                      }
+                  }
+                  override fun onSkipToNext() {
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "next") { t, a ->
+                          if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                      }
+                  }
+                  override fun onSkipToPrevious() {
+                      BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "previous") { t, a ->
+                          if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                      }
+                  }
+                  override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                      val resolved = if (!query.isNullOrBlank()) query else BridgeConfig.extractQueryFromExtras(extras)
+                      if (resolved.isNullOrBlank()) {
+                          BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
+                          return
+                      }
+                      if (BridgeConfig.isRawVideoId(resolved)) return
+                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                      BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, resolved)
+                  }
+                  override fun onPlayFromUri(uri: Uri?, extras: Bundle?) {
+                      if (uri != null) {
+                          updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                          BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, uri, armPlay = false)
+                      }
+                  }
+                  override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                      when {
+                          mediaId == "open_bitchord" -> {
+                              BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
+                          }
+                          mediaId == "action_toggle_play_pause" -> {
+                              val nextState = if (currentState == PlaybackStateCompat.STATE_PLAYING) {
+                                  PlaybackStateCompat.STATE_PAUSED
+                              } else {
+                                  PlaybackStateCompat.STATE_PLAYING
+                              }
+                              updatePlaybackState(nextState)
+                              BridgeConfig.controlBitChordTransport(this@BitChordAutoMediaService, "play-pause") { t, a ->
+                                  if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
+                              }
+                          }
+                          mediaId == "action_next" -> onSkipToNext()
+                          mediaId == "action_prev" -> onSkipToPrevious()
+                          mediaId?.startsWith("track_") == true -> {
+                              val entry = browseTrackMap[mediaId]
+                              val searchText = if (entry != null) {
+                                  listOf(entry.title, entry.artist)
+                                      .filter { it.isNotBlank() && !BridgeConfig.isRawVideoId(it) }
+                                      .distinct()
+                                      .joinToString(" ")
+                              } else {
+                                  ""
+                              }
+                              if (searchText.isNotBlank() && !BridgeConfig.isRawVideoId(searchText)) {
+                                  updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                                  BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, searchText)
+                              }
+                          }
+                          mediaId?.startsWith("http") == true -> {
+                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                              BridgeConfig.dispatchUrlToBitChord(this@BitChordAutoMediaService, Uri.parse(mediaId), armPlay = false)
+                          }
+                          !mediaId.isNullOrBlank() && !BridgeConfig.isRawVideoId(mediaId) -> {
+                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+                              BridgeConfig.dispatchSearchToBitChord(this@BitChordAutoMediaService, mediaId)
+                          }
+                      }
+                  }
+                  override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                      val event: KeyEvent? = mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                      if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+                          when (event.keyCode) {
+                              KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { onPlayFromMediaId("action_toggle_play_pause", null); return true }
+                              KeyEvent.KEYCODE_MEDIA_PLAY -> { onPlay(); return true }
+                              KeyEvent.KEYCODE_MEDIA_PAUSE -> { onPause(); return true }
+                              KeyEvent.KEYCODE_MEDIA_NEXT -> { onSkipToNext(); return true }
+                              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { onSkipToPrevious(); return true }
+                          }
+                      }
+                      return super.onMediaButtonEvent(mediaButtonEvent)
+                  }
+              }
+
+              private fun updatePlaybackState(state: Int) {
+                  mediaSession?.let { updatePlaybackStateInternal(it, state) }
+              }
+
+              private fun updatePlaybackStateInternal(session: MediaSessionCompat, state: Int) {
+                  currentState = state
+                  val actions = PlaybackStateCompat.ACTION_PLAY or
+                      PlaybackStateCompat.ACTION_PAUSE or
+                      PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                      PlaybackStateCompat.ACTION_STOP or
+                      PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                      PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                      PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH
+                  session.setPlaybackState(
+                      PlaybackStateCompat.Builder()
+                          .setActions(actions)
+                          .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                          .build()
+                  )
+              }
+
+              override fun onGetRoot(
+                  clientPackageName: String,
+                  clientUid: Int,
+                  rootHints: Bundle?
+              ): BrowserRoot? {
+                  if (clientPackageName == "com.google.android.projection.gearhead") {
+                      BridgeConfig.launchBitChordApp(this)
+                      return null
+                  }
+                  return if (clientPackageName in allowedClients) BrowserRoot("bitchord_root", null) else null
+              }
+
+              override fun onLoadChildren(
+                  parentId: String,
+                  result: Result<MutableList<MediaBrowserCompat.MediaItem>>
+              ) {
+                  BitChordMediaListenerService.refreshArtworkFromNotifications()
+                  maybeRefreshSpeedDial()
+                  val list = mutableListOf<MediaBrowserCompat.MediaItem>()
+                  browseTrackMap.clear()
+
+                  fun addAction(id: String, title: String, subtitle: String, iconRes: Int, customArt: Bitmap? = null) {
+                      val desc = MediaDescriptionCompat.Builder()
+                          .setMediaId(id)
+                          .setTitle(title)
+                          .setSubtitle(subtitle)
+                          .setIconBitmap(customArt ?: drawableToBitmap(iconRes))
+                          .build()
+                      list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                  }
+
+                  addAction("open_bitchord", "Open BitChord", "Launch BitChord player", R.drawable.ic_action_open)
+                  val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
+                  if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
+                      addAction(
+                          "action_toggle_play_pause",
+                          live.first,
+                          live.second.ifBlank { "Play / Pause" },
+                          R.drawable.ic_action_play_pause,
+                          BitChordMediaListenerService.currentArtwork
+                      )
+                  } else {
+                      addAction("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback", R.drawable.ic_action_play_pause)
+                  }
+                  addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
+                  addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
+
+                  BridgeConfig.getRecommendedTracks(this).take(8).forEachIndexed { index, track ->
+                      if (!BridgeConfig.isValidTrackTitle(track.title)) return@forEachIndexed
+                      val mediaId = "track_$index"
+                      browseTrackMap[mediaId] = track
+                      val builder = MediaDescriptionCompat.Builder()
+                          .setMediaId(mediaId)
+                          .setTitle(track.title)
+                          .setSubtitle(track.artist)
+                      if (track.iconUrl.isNotBlank()) {
+                          builder.setIconUri(Uri.parse(track.iconUrl))
+                      } else {
+                          builder.setIconBitmap(drawableToBitmap(R.drawable.ic_action_open))
+                      }
+                      list.add(MediaBrowserCompat.MediaItem(builder.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                  }
+
+                  result.sendResult(list)
+              }
+
+              override fun onDestroy() {
+                  activeService = null
+                  browseTrackMap.clear()
+                  try {
+                      mediaSession?.isActive = false
+                      mediaSession?.release()
+                  } catch (_: Exception) {}
+                  mediaSession = null
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/RedirectActivity.kt
+          package com.google.android.apps.youtube.music
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.MediaStore
+          import android.widget.Toast
+
+          class RedirectActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val targetPkg = BridgeConfig.resolveTargetPackage(this)
+                  if (targetPkg == null) {
+                      Toast.makeText(this, "BitChord is not installed", Toast.LENGTH_SHORT).show()
+                      finishAndRemoveTask()
+                      return
+                  }
+                  val action = intent?.action
+                  val dataUri = intent?.data
+                  when {
+                      dataUri != null -> BridgeConfig.dispatchUrlToBitChord(this, dataUri, armPlay = true)
+                      action == Intent.ACTION_SEND -> {
+                          val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                          val foundUrl = Regex("https?://\\S+").find(shared)?.value
+                          if (foundUrl != null) BridgeConfig.dispatchUrlToBitChord(this, Uri.parse(foundUrl), armPlay = true)
+                          else BridgeConfig.dispatchSearchToBitChord(this, shared.ifBlank { null })
+                      }
+                      action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+                      action == Intent.ACTION_SEARCH ||
+                      action == MediaStore.INTENT_ACTION_MEDIA_SEARCH ||
+                      action == "com.google.android.gms.actions.SEARCH_ACTION" -> {
+                          BridgeConfig.dispatchSearchToBitChord(this, BridgeConfig.extractQueryFromExtras(intent?.extras))
+                      }
+                      else -> BridgeConfig.launchBitChordApp(this)
+                  }
+                  finishAndRemoveTask()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/BitChordAutoPlayService.kt
+          package com.google.android.apps.youtube.music
+
+          import android.accessibilityservice.AccessibilityService
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class BitChordAutoPlayService : AccessibilityService() {
+              private val playLabels = setOf("play", "play all", "play song", "play now")
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  if (!BridgeConfig.isAutoPlayArmed(this)) return
+                  val root = rootInActiveWindow ?: return
+                  val target = findPlayButton(root, 0) ?: return
+                  var clickable: AccessibilityNodeInfo? = target
+                  while (clickable != null && !clickable.isClickable) clickable = clickable.parent
+                  if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                      BridgeConfig.disarmAutoPlay(this)
+                  }
+              }
+
+              private fun findPlayButton(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+                  if (depth > 20) return null
+                  val desc = node.contentDescription?.toString()?.trim()?.lowercase()
+                  val text = node.text?.toString()?.trim()?.lowercase()
+                  if (desc in playLabels || text in playLabels) return node
+                  for (i in 0 until node.childCount) {
+                      val child = node.getChild(i) ?: continue
+                      findPlayButton(child, depth + 1)?.let { return it }
+                  }
+                  return null
+              }
+
+              override fun onInterrupt() {}
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/google/android/apps/youtube/music/SetupActivity.kt
+          package com.google.android.apps.youtube.music
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.KeyEvent
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import rikka.shizuku.Shizuku
+
+          class SetupActivity : Activity() {
+
+              private lateinit var statusText: TextView
+              private lateinit var logText: TextView
+
+              private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+                  runOnUiThread { logText.text = "Shizuku binder connected."; refreshStatus() }
+              }
+              private val binderDeadListener = Shizuku.OnBinderDeadListener {
+                  runOnUiThread { logText.text = "Shizuku binder disconnected."; refreshStatus() }
+              }
+              private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+                  runOnUiThread {
+                      logText.text = if (grantResult == PackageManager.PERMISSION_GRANTED) "Shizuku permission granted." else "Shizuku permission denied."
+                      refreshStatus()
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val incomingUri = intent?.data
+                  if (incomingUri != null) {
+                      BridgeConfig.dispatchUrlToBitChord(this, incomingUri, armPlay = true)
+                      finishAndRemoveTask()
+                      return
+                  }
+
+                  val pad = (16 * resources.displayMetrics.density).toInt()
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad * 2, pad, pad)
+                  }
+
+                  root.addView(TextView(this).apply {
+                      text = "YouTube Music → BitChord Bridge"
+                      textSize = 20f
+                      setPadding(0, 0, 0, pad)
+                  })
+
+                  statusText = TextView(this).apply { textSize = 14f; setPadding(0, 0, 0, pad) }
+                  logText = TextView(this).apply { textSize = 12f; setPadding(0, pad, 0, 0) }
+                  root.addView(statusText)
+
+                  root.addView(makeButton("Sign in to YT Music (Auto-Capture Cookies)") {
+                      startActivity(Intent(this, YtmLoginActivity::class.java))
+                  })
+
+                  root.addView(makeButton("Fetch Speed Dial Now") {
+                      logText.text = "Fetching Speed Dial from FEmusic_home..."
+                      BridgeConfig.fetchSpeedDial(this) { items ->
+                          val preview = items.take(6).joinToString("\n") { "• ${it.title} — ${it.artist}" }
+                          logText.text = "Loaded ${items.size} Speed Dial tracks:\n$preview"
+                      }
+                  })
+
+                  root.addView(makeButton("1. Grant Shizuku Permission") {
+                      if (!Shizuku.pingBinder()) logText.text = "Shizuku not running."
+                      else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) logText.text = "Shizuku already granted."
+                      else Shizuku.requestPermission(1001)
+                  })
+
+                  root.addView(makeButton("2. Auto-Bind music.youtube.com via Shizuku") {
+                      logText.text = "Binding via Shizuku..."
+                      BridgeConfig.runShizukuShell(
+                          this,
+                          "pm set-app-links --package $packageName 2 music.youtube.com; " +
+                          "pm set-app-links-user-selection --user 0 --package $packageName true music.youtube.com; " +
+                          "pm get-app-links $packageName"
+                      ) { out -> logText.text = "Shizuku Output:\n$out"; refreshStatus() }
+                  })
+
+                  root.addView(makeButton("3. Enable Notification Access (Live Track Metadata)") {
+                      startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                  })
+
+                  root.addView(makeButton("4. Open Default Links Settings (Manual Fallback)") {
+                      try {
+                          startActivity(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.parse("package:$packageName")))
+                      } catch (_: Exception) {
+                          startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                      }
+                  })
+
+                  root.addView(makeButton("5. Enable Accessibility Auto-Play (Optional)") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  })
+
+                  root.addView(makeButton("Test Play / Pause Key") {
+                      BridgeConfig.sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                      logText.text = "Sent MEDIA_PLAY_PAUSE."
+                  })
+
+                  root.addView(makeButton("Open BitChord") { BridgeConfig.launchBitChordApp(this) })
+                  root.addView(logText)
+
+                  setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
+
+                  Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+                  Shizuku.addBinderDeadListener(binderDeadListener)
+                  Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+                  refreshStatus()
+              }
+
+              override fun onResume() { super.onResume(); refreshStatus() }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  Shizuku.removeBinderReceivedListener(binderReceivedListener)
+                  Shizuku.removeBinderDeadListener(binderDeadListener)
+                  Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+              }
+
+              private fun makeButton(label: String, onClick: () -> Unit): Button {
+                  return Button(this).apply { text = label; isAllCaps = false; setOnClickListener { onClick() } }
+              }
+
+              private fun refreshStatus() {
+                  val target = BridgeConfig.resolveTargetPackage(this) ?: "NOT FOUND"
+                  val cookieOk = if (BridgeConfig.getYtmCookie(this).contains("SAPISID")) "Saved (Speed Dial Active)" else "Not Signed In"
+                  val shizukuState = try {
+                      when {
+                          !Shizuku.pingBinder() -> "Not Running"
+                          Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "Granted"
+                          else -> "Running (Permission Needed)"
+                      }
+                  } catch (_: Exception) { "Unavailable" }
+
+                  val enabledNotif = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+                  val notifState = if (enabledNotif.contains(BitChordMediaListenerService::class.java.name)) "Enabled" else "Disabled"
+                  val enabledA11y = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                  val a11yState = if (enabledA11y.contains(BitChordAutoPlayService::class.java.name)) "Enabled" else "Disabled (Optional)"
+                  val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
+                  val artState = if (BitChordMediaListenerService.currentArtwork != null) "Cover Loaded" else "No Cover"
+                  val trackLabel = if (live.first.isNotBlank()) "${live.first} (${live.second.ifBlank { "BitChord" }}) [$artState]" else "No track playing"
+
+                  statusText.text =
+                      "Bridge Package: $packageName\n" +
+                      "Target App: $target\n" +
+                      "YT Music Cookie: $cookieOk\n" +
+                      "Now Playing: $trackLabel\n" +
+                      "Notification Access: $notifState\n" +
+                      "Shizuku: $shizukuState\n" +
+                      "Accessibility Auto-Play: $a11yState"
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YTM-to-BitChord-Bridge-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
