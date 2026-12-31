@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.10-bitchord-yt-listen-redirect"
+                  versionName = "2.11-bitchord-plain-launcher-fix"
               }
 
               buildFeatures {
@@ -1725,15 +1725,13 @@ jobs:
                   super.onCreate(savedInstanceState)
 
                   val incomingUri = intent?.data
-                  val caller = callingPackage.orEmpty()
-                  val isExternalMusicLaunch =
-                      incomingUri != null ||
-                      intent?.action == "android.intent.action.MUSIC_PLAYER" ||
-                      intent?.categories?.contains(Intent.CATEGORY_APP_MUSIC) == true ||
-                      caller == "com.google.android.apps.maps" ||
-                      caller.contains("youtube", ignoreCase = true)
+                  val isPlainLauncher =
+                      intent?.action == Intent.ACTION_MAIN &&
+                      intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
+                      incomingUri == null &&
+                      callingPackage == null
 
-                  if (isExternalMusicLaunch) {
+                  if (!isPlainLauncher) {
                       if (incomingUri != null) {
                           BridgeConfig.dispatchUrlToBitChord(this, incomingUri, armPlay = true)
                       } else {
