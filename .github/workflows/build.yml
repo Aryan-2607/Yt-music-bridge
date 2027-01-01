@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.28-bitchord-ybp-decode"
+                  versionName = "2.29-bitchord-maps-polish"
               }
 
               buildFeatures {
@@ -131,11 +131,11 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="96dp"
               android:height="96dp"
-              android:viewportWidth="24"
-              android:viewportHeight="24">
-              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
-              <path android:fillColor="#FFFA2D48" android:pathData="M12,4a8,8 0 1,0 0,16a8,8 0 1,0 0,-16z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M10,8.5v7l6,-3.5z" />
+              android:viewportWidth="48"
+              android:viewportHeight="48">
+              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
+              <path android:fillColor="#FFFA2D48" android:pathData="M24,8a16,16 0 1,0 0,32a16,16 0 1,0 0,-32z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M20,17v14l11,-7z" />
           </vector>
           EOF
 
@@ -144,10 +144,11 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="96dp"
               android:height="96dp"
-              android:viewportWidth="24"
-              android:viewportHeight="24">
-              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M5,7v10l6,-5zM13,7h2.5v10H13zM17,7h2.5v10H17z" />
+              android:viewportWidth="48"
+              android:viewportHeight="48">
+              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
+              <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M14,17v14l10,-7zM27,17h3.5v14H27zM32.5,17H36v14h-3.5z" />
           </vector>
           EOF
 
@@ -156,10 +157,11 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="96dp"
               android:height="96dp"
-              android:viewportWidth="24"
-              android:viewportHeight="24">
-              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M6,17l7.5,-5L6,7v10zM15.5,7v10H18V7h-2.5z" />
+              android:viewportWidth="48"
+              android:viewportHeight="48">
+              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
+              <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M16,31l11.5,-7L16,17v14zM29.5,17v14H33V17h-3.5z" />
           </vector>
           EOF
 
@@ -168,10 +170,11 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="96dp"
               android:height="96dp"
-              android:viewportWidth="24"
-              android:viewportHeight="24">
-              <path android:fillColor="#FF1E1E24" android:pathData="M0,0h24v24h-24z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M6,7h2.5v10H6V7zm4.5,5l7.5,5V7l-7.5,5z" />
+              android:viewportWidth="48"
+              android:viewportHeight="48">
+              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
+              <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M15,17h3.5v14H15V17zm5.5,7L32,31V17l-11.5,7z" />
           </vector>
           EOF
 
@@ -610,7 +613,6 @@ jobs:
                           return null
                       }
                   }
-                  // Protobuf length-delimited 11-byte video ID (0x0B followed by 11 valid chars)
                   for (i in 0 until bytes.size - 11) {
                       if (bytes[i].toInt() == 0x0B) {
                           val candidate = String(bytes, i + 1, 11, Charsets.US_ASCII)
@@ -1058,6 +1060,7 @@ jobs:
                   uri: Uri,
                   armPlay: Boolean = false,
                   preferShizuku: Boolean = true,
+                  returnToMaps: Boolean = false,
                   onComplete: (() -> Unit)? = null
               ) {
                   val normalized = normalizeToYtmUri(uri)
@@ -1065,7 +1068,11 @@ jobs:
 
                   val targetPkg = resolveTargetPackage(context) ?: DEFAULT_BITCHORD_PKG
                   val safeUri = normalized.toString().replace("'", "'\\''")
-                  val cmd = "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri' -f 0x10008000"
+                  val cmd = if (returnToMaps) {
+                      "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri' -f 0x10008000 && sleep 0.5 && monkey -p com.google.android.apps.maps -c android.intent.category.LAUNCHER 1"
+                  } else {
+                      "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri' -f 0x10008000"
+                  }
 
                   if (preferShizuku) {
                       runShizukuShell(context, cmd) { out ->
@@ -1595,6 +1602,7 @@ jobs:
 
           import android.content.Intent
           import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.graphics.Canvas
           import android.net.Uri
           import android.os.Bundle
@@ -1605,13 +1613,15 @@ jobs:
           import android.support.v4.media.session.PlaybackStateCompat
           import android.view.KeyEvent
           import androidx.media.MediaBrowserServiceCompat
+          import java.net.HttpURLConnection
+          import java.net.URL
           import java.util.concurrent.ConcurrentHashMap
 
           class BitChordAutoMediaService : MediaBrowserServiceCompat() {
 
               private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
-              private val browseTrackMap = ConcurrentHashMap<String, TrackEntry>()
+              private val coverCache = ConcurrentHashMap<String, Bitmap>()
               @Volatile private var lastRefreshMs = 0L
 
               companion object {
@@ -1639,11 +1649,37 @@ jobs:
               private fun drawableToBitmap(resId: Int): Bitmap? {
                   return try {
                       val d = getDrawable(resId) ?: return null
-                      val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+                      val bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
                       val canvas = Canvas(bmp)
                       d.setBounds(0, 0, canvas.width, canvas.height)
                       d.draw(canvas)
                       bmp
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
+              private fun fetchCoverBitmap(urlStr: String): Bitmap? {
+                  if (urlStr.isBlank()) return null
+                  coverCache[urlStr]?.let { cached ->
+                      if (!cached.isRecycled) return cached
+                  }
+                  if (!BridgeConfig.isOnline(this)) return null
+                  return try {
+                      val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                          connectTimeout = 2500
+                          readTimeout = 2500
+                          instanceFollowRedirects = true
+                      }
+                      val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                      conn.disconnect()
+                      if (raw != null) {
+                          val scaled = Bitmap.createScaledBitmap(raw, 256, 256, true)
+                          if (scaled !== raw) raw.recycle()
+                          if (coverCache.size > 32) coverCache.clear()
+                          coverCache[urlStr] = scaled
+                          scaled
+                      } else null
                   } catch (_: Exception) {
                       null
                   }
@@ -1705,6 +1741,38 @@ jobs:
                   }
               }
 
+              private fun playTrackFromMaps(videoId: String, title: String, artist: String) {
+                  val searchText = listOf(title, artist)
+                      .filter { it.isNotBlank() && !BridgeConfig.isRawVideoId(it) }
+                      .distinct()
+                      .joinToString(" ")
+                  updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
+
+                  // 1. If BitChord is already alive in the background, play silently without opening UI
+                  if (searchText.isNotBlank() && BitChordMediaListenerService.playSearchInBackground(searchText)) {
+                      return
+                  }
+
+                  // 2. Cold start: wake BitChord with the exact watch?v= URL via Shizuku and return to Maps
+                  if (videoId.isNotBlank()) {
+                      BridgeConfig.dispatchUrlToBitChord(
+                          this,
+                          Uri.parse("https://music.youtube.com/watch?v=$videoId"),
+                          armPlay = false,
+                          preferShizuku = true,
+                          returnToMaps = true
+                      )
+                  } else if (searchText.isNotBlank()) {
+                      BridgeConfig.dispatchUrlToBitChord(
+                          this,
+                          Uri.parse(BridgeConfig.buildSearchUrl(searchText)),
+                          armPlay = false,
+                          preferShizuku = true,
+                          returnToMaps = true
+                      )
+                  }
+              }
+
               private val sessionCallback = object : MediaSessionCompat.Callback() {
                   override fun onPlay() {
                       updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
@@ -1737,22 +1805,16 @@ jobs:
                   override fun onPlayFromSearch(query: String?, extras: Bundle?) {
                       val resolved = if (!query.isNullOrBlank()) query else BridgeConfig.extractQueryFromExtras(extras)
                       if (resolved.isNullOrBlank()) return
-                      updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                      BitChordMediaListenerService.playSearchInBackground(resolved)
+                      playTrackFromMaps("", resolved, "")
                   }
                   override fun onPlayFromUri(uri: Uri?, extras: Bundle?) {
                       if (uri == null) return
-                      val query = BridgeConfig.extractQueryFromExtras(extras)
-                      if (!query.isNullOrBlank()) {
-                          updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                          BitChordMediaListenerService.playSearchInBackground(query)
-                      }
+                      val vid = BridgeConfig.extractVideoIdFromIntent(uri, extras).orEmpty()
+                      val query = BridgeConfig.extractQueryFromExtras(extras).orEmpty()
+                      playTrackFromMaps(vid, query, "")
                   }
                   override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                       when {
-                          mediaId == "open_bitchord" -> {
-                              BridgeConfig.launchBitChordApp(this@BitChordAutoMediaService)
-                          }
                           mediaId == "action_toggle_play_pause" -> {
                               val nextState = if (currentState == PlaybackStateCompat.STATE_PLAYING) {
                                   PlaybackStateCompat.STATE_PAUSED
@@ -1766,20 +1828,15 @@ jobs:
                           }
                           mediaId == "action_next" -> onSkipToNext()
                           mediaId == "action_prev" -> onSkipToPrevious()
-                          mediaId?.startsWith("track_") == true -> {
-                              val entry = browseTrackMap[mediaId] ?: return
-                              val searchText = listOf(entry.title, entry.artist)
-                                  .filter { it.isNotBlank() && !BridgeConfig.isRawVideoId(it) }
-                                  .distinct()
-                                  .joinToString(" ")
-                              if (searchText.isNotBlank()) {
-                                  updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                                  BitChordMediaListenerService.playSearchInBackground(searchText)
-                              }
+                          mediaId?.startsWith("ytmtrack|") == true -> {
+                              val parts = mediaId.split("|", limit = 4)
+                              val vid = parts.getOrNull(1).orEmpty()
+                              val title = parts.getOrNull(2).orEmpty()
+                              val artist = parts.getOrNull(3).orEmpty()
+                              playTrackFromMaps(vid, title, artist)
                           }
                           !mediaId.isNullOrBlank() && !BridgeConfig.isRawVideoId(mediaId) -> {
-                              updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                              BitChordMediaListenerService.playSearchInBackground(mediaId)
+                              playTrackFromMaps("", mediaId, "")
                           }
                       }
                   }
@@ -1835,59 +1892,59 @@ jobs:
                   parentId: String,
                   result: Result<MutableList<MediaBrowserCompat.MediaItem>>
               ) {
+                  result.detach()
                   BitChordMediaListenerService.refreshArtworkFromNotifications()
                   maybeRefreshSpeedDial()
-                  val list = mutableListOf<MediaBrowserCompat.MediaItem>()
-                  browseTrackMap.clear()
 
-                  fun addAction(id: String, title: String, subtitle: String, iconRes: Int, customArt: Bitmap? = null) {
-                      val desc = MediaDescriptionCompat.Builder()
-                          .setMediaId(id)
-                          .setTitle(title)
-                          .setSubtitle(subtitle)
-                          .setIconBitmap(customArt ?: drawableToBitmap(iconRes))
-                          .build()
-                      list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
-                  }
+                  Thread {
+                      val list = mutableListOf<MediaBrowserCompat.MediaItem>()
 
-                  addAction("open_bitchord", "Open BitChord", "Launch BitChord player", R.drawable.ic_action_open)
-                  val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                  if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
-                      addAction(
-                          "action_toggle_play_pause",
-                          live.first,
-                          live.second.ifBlank { "Play / Pause" },
-                          R.drawable.ic_action_play_pause,
-                          BitChordMediaListenerService.currentArtwork
-                      )
-                  } else {
-                      addAction("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback", R.drawable.ic_action_play_pause)
-                  }
-                  addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
-                  addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
-
-                  BridgeConfig.getRecommendedTracks(this).take(8).forEachIndexed { index, track ->
-                      if (!BridgeConfig.isValidTrackTitle(track.title)) return@forEachIndexed
-                      val mediaId = "track_$index"
-                      browseTrackMap[mediaId] = track
-                      val builder = MediaDescriptionCompat.Builder()
-                          .setMediaId(mediaId)
-                          .setTitle(track.title)
-                          .setSubtitle(track.artist)
-                      if (track.iconUrl.isNotBlank()) {
-                          builder.setIconUri(Uri.parse(track.iconUrl))
-                      } else {
-                          builder.setIconBitmap(drawableToBitmap(R.drawable.ic_action_open))
+                      fun addAction(id: String, title: String, subtitle: String, iconRes: Int, customArt: Bitmap? = null) {
+                          val desc = MediaDescriptionCompat.Builder()
+                              .setMediaId(id)
+                              .setTitle(title)
+                              .setSubtitle(subtitle)
+                              .setIconBitmap(customArt ?: drawableToBitmap(iconRes))
+                              .build()
+                          list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
                       }
-                      list.add(MediaBrowserCompat.MediaItem(builder.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
-                  }
 
-                  result.sendResult(list)
+                      val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
+                      if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
+                          addAction(
+                              "action_toggle_play_pause",
+                              live.first,
+                              live.second.ifBlank { "Play / Pause" },
+                              R.drawable.ic_action_play_pause,
+                              BitChordMediaListenerService.currentArtwork
+                          )
+                      } else {
+                          addAction("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback", R.drawable.ic_action_play_pause)
+                      }
+                      addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
+                      addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
+
+                      BridgeConfig.getRecommendedTracks(this).take(9).forEach { track ->
+                          if (!BridgeConfig.isValidTrackTitle(track.title)) return@forEach
+                          val safeTitle = track.title.replace("|", " ")
+                          val safeArtist = track.artist.replace("|", " ")
+                          val mediaId = "ytmtrack|${track.videoId}|$safeTitle|$safeArtist"
+                          val coverBmp = fetchCoverBitmap(track.iconUrl)
+                          val builder = MediaDescriptionCompat.Builder()
+                              .setMediaId(mediaId)
+                              .setTitle(track.title)
+                              .setSubtitle(track.artist)
+                              .setIconBitmap(coverBmp ?: drawableToBitmap(R.drawable.ic_action_open))
+                          list.add(MediaBrowserCompat.MediaItem(builder.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
+                      }
+
+                      result.sendResult(list)
+                  }.start()
               }
 
               override fun onDestroy() {
                   activeService = null
-                  browseTrackMap.clear()
+                  coverCache.clear()
                   try {
                       mediaSession?.isActive = false
                       mediaSession?.release()
@@ -1950,6 +2007,7 @@ jobs:
                               targetUri,
                               armPlay = false,
                               preferShizuku = true,
+                              returnToMaps = false,
                               onComplete = { finishNow() }
                           )
                       }
@@ -1962,6 +2020,7 @@ jobs:
                                   Uri.parse(foundUrl),
                                   armPlay = false,
                                   preferShizuku = true,
+                                  returnToMaps = false,
                                   onComplete = { finishNow() }
                               )
                           } else {
@@ -2079,6 +2138,14 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
+                  // When launched from Google Maps' "Open YouTube Music" button, open BitChord directly
+                  if (referrer?.host == "com.google.android.apps.maps") {
+                      BridgeConfig.launchBitChordApp(this) {
+                          if (!isFinishing && !isDestroyed) finish()
+                      }
+                      return
+                  }
+
                   val incomingUri = intent?.data
                   if (incomingUri != null) {
                       BridgeConfig.dispatchUrlToBitChord(
@@ -2086,6 +2153,7 @@ jobs:
                           incomingUri,
                           armPlay = false,
                           preferShizuku = true,
+                          returnToMaps = false,
                           onComplete = { if (!isFinishing && !isDestroyed) finish() }
                       )
                       return
