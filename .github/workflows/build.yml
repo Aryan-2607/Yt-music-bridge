@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.29-bitchord-maps-polish"
+                  versionName = "2.30-bitchord-prefetch-covers-clean-grid"
               }
 
               buildFeatures {
@@ -149,32 +149,6 @@ jobs:
               <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
               <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
               <path android:fillColor="#FFFFFFFF" android:pathData="M14,17v14l10,-7zM27,17h3.5v14H27zM32.5,17H36v14h-3.5z" />
-          </vector>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/drawable/ic_action_next.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="96dp"
-              android:height="96dp"
-              android:viewportWidth="48"
-              android:viewportHeight="48">
-              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
-              <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M16,31l11.5,-7L16,17v14zM29.5,17v14H33V17h-3.5z" />
-          </vector>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/drawable/ic_action_prev.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="96dp"
-              android:height="96dp"
-              android:viewportWidth="48"
-              android:viewportHeight="48">
-              <path android:fillColor="#FF18191F" android:pathData="M0,0h48v48h-48z" />
-              <path android:fillColor="#FF2A2C36" android:pathData="M24,6a18,18 0 1,0 0,36a18,18 0 1,0 0,-36z" />
-              <path android:fillColor="#FFFFFFFF" android:pathData="M15,17h3.5v14H15V17zm5.5,7L32,31V17l-11.5,7z" />
           </vector>
           EOF
 
@@ -511,6 +485,8 @@ jobs:
           import android.content.Intent
           import android.content.ServiceConnection
           import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.media.AudioManager
           import android.net.ConnectivityManager
           import android.net.NetworkCapabilities
@@ -529,11 +505,14 @@ jobs:
           import org.json.JSONObject
           import rikka.shizuku.Shizuku
           import java.io.File
+          import java.io.FileOutputStream
           import java.net.HttpURLConnection
           import java.net.URL
           import java.net.URLDecoder
           import java.net.URLEncoder
           import java.security.MessageDigest
+          import java.util.concurrent.ConcurrentHashMap
+          import java.util.concurrent.Executors
           import java.util.concurrent.atomic.AtomicBoolean
 
           data class TrackEntry(
@@ -559,6 +538,107 @@ jobs:
               private val junkTokens = listOf("browse_id", "csi", "cgtrow", "http://", "https://", "null", "undefined")
               private val youtubeIdRegex = Regex("^[A-Za-z0-9_-]{11}$")
               private val embeddedVRegex = Regex("[?&](?:v|video_id)=([A-Za-z0-9_-]{11})")
+              private val memCoverCache = ConcurrentHashMap<String, Bitmap>()
+              private val coverExecutor = Executors.newFixedThreadPool(4)
+
+              private fun coverCacheDir(context: Context): File {
+                  val dir = File(context.applicationContext.cacheDir, "covers")
+                  if (!dir.exists()) dir.mkdirs()
+                  return dir
+              }
+
+              private fun coverKey(track: TrackEntry): String {
+                  return track.videoId.ifBlank { track.title.hashCode().toString() }
+              }
+
+              private fun downloadBitmapFromUrl(urlStr: String): Bitmap? {
+                  if (urlStr.isBlank()) return null
+                  return try {
+                      val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                          connectTimeout = 4000
+                          readTimeout = 4000
+                          instanceFollowRedirects = true
+                          setRequestProperty(
+                              "User-Agent",
+                              "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                          )
+                      }
+                      if (conn.responseCode !in 200..299) {
+                          conn.disconnect()
+                          return null
+                      }
+                      val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                      conn.disconnect()
+                      if (raw != null) {
+                          val scaled = Bitmap.createScaledBitmap(raw, 256, 256, true)
+                          if (scaled !== raw) raw.recycle()
+                          scaled
+                      } else null
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
+              fun getOrFetchCover(context: Context, track: TrackEntry): Bitmap? {
+                  val key = coverKey(track)
+                  memCoverCache[key]?.let { if (!it.isRecycled) return it }
+
+                  val diskFile = File(coverCacheDir(context), "$key.jpg")
+                  if (diskFile.exists() && diskFile.length() > 0L) {
+                      try {
+                          val bmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                          if (bmp != null) {
+                              memCoverCache[key] = bmp
+                              return bmp
+                          }
+                      } catch (_: Exception) {}
+                  }
+
+                  if (!isOnline(context)) return null
+
+                  val urlsToTry = buildList {
+                      if (track.iconUrl.isNotBlank()) add(track.iconUrl)
+                      if (track.videoId.isNotBlank()) {
+                          add("https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg")
+                          add("https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg")
+                      }
+                  }
+
+                  for (u in urlsToTry) {
+                      val bmp = downloadBitmapFromUrl(u)
+                      if (bmp != null) {
+                          memCoverCache[key] = bmp
+                          try {
+                              FileOutputStream(diskFile).use { out ->
+                                  bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                              }
+                          } catch (_: Exception) {}
+                          return bmp
+                      }
+                  }
+                  return null
+              }
+
+              fun prefetchCovers(
+                  context: Context,
+                  tracks: List<TrackEntry>,
+                  onAllDone: (() -> Unit)? = null
+              ) {
+                  val appContext = context.applicationContext
+                  if (tracks.isEmpty()) {
+                      onAllDone?.invoke()
+                      return
+                  }
+                  Thread {
+                      val futures = tracks.take(12).map { track ->
+                          coverExecutor.submit { getOrFetchCover(appContext, track) }
+                      }
+                      for (f in futures) {
+                          try { f.get() } catch (_: Exception) {}
+                      }
+                      Handler(Looper.getMainLooper()).post { onAllDone?.invoke() }
+                  }.start()
+              }
 
               fun saveLastIntentDebug(context: Context, text: String) {
                   context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -810,7 +890,7 @@ jobs:
                   val authHeader = if (cookie.isNotBlank()) buildSapisidHash(cookie) else null
                   if (cookie.isBlank() || authHeader == null) {
                       val fallback = getRecommendedTracks(appContext)
-                      Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
+                      prefetchCovers(appContext, fallback) { onDone?.invoke(fallback) }
                       return
                   }
 
@@ -869,13 +949,13 @@ jobs:
                                   .edit()
                                   .putString(KEY_HISTORY_JSON, arr.toString())
                                   .apply()
-                              Handler(Looper.getMainLooper()).post { onDone?.invoke(cleanList) }
+                              prefetchCovers(appContext, cleanList) { onDone?.invoke(cleanList) }
                               return@Thread
                           }
                       } catch (_: Exception) {}
 
                       val fallback = getRecommendedTracks(appContext)
-                      Handler(Looper.getMainLooper()).post { onDone?.invoke(fallback) }
+                      prefetchCovers(appContext, fallback) { onDone?.invoke(fallback) }
                   }.start()
               }
 
@@ -1602,7 +1682,6 @@ jobs:
 
           import android.content.Intent
           import android.graphics.Bitmap
-          import android.graphics.BitmapFactory
           import android.graphics.Canvas
           import android.net.Uri
           import android.os.Bundle
@@ -1613,15 +1692,11 @@ jobs:
           import android.support.v4.media.session.PlaybackStateCompat
           import android.view.KeyEvent
           import androidx.media.MediaBrowserServiceCompat
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import java.util.concurrent.ConcurrentHashMap
 
           class BitChordAutoMediaService : MediaBrowserServiceCompat() {
 
               private var mediaSession: MediaSessionCompat? = null
               private var currentState = PlaybackStateCompat.STATE_PAUSED
-              private val coverCache = ConcurrentHashMap<String, Bitmap>()
               @Volatile private var lastRefreshMs = 0L
 
               companion object {
@@ -1659,36 +1734,13 @@ jobs:
                   }
               }
 
-              private fun fetchCoverBitmap(urlStr: String): Bitmap? {
-                  if (urlStr.isBlank()) return null
-                  coverCache[urlStr]?.let { cached ->
-                      if (!cached.isRecycled) return cached
-                  }
-                  if (!BridgeConfig.isOnline(this)) return null
-                  return try {
-                      val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                          connectTimeout = 2500
-                          readTimeout = 2500
-                          instanceFollowRedirects = true
-                      }
-                      val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                      conn.disconnect()
-                      if (raw != null) {
-                          val scaled = Bitmap.createScaledBitmap(raw, 256, 256, true)
-                          if (scaled !== raw) raw.recycle()
-                          if (coverCache.size > 32) coverCache.clear()
-                          coverCache[urlStr] = scaled
-                          scaled
-                      } else null
-                  } catch (_: Exception) {
-                      null
-                  }
-              }
-
               override fun onCreate() {
                   super.onCreate()
                   activeService = this
                   BitChordMediaListenerService.refreshArtworkFromNotifications()
+                  BridgeConfig.prefetchCovers(this, BridgeConfig.getRecommendedTracks(this)) {
+                      try { notifyChildrenChanged("bitchord_root") } catch (_: Exception) {}
+                  }
                   try {
                       val session = MediaSessionCompat(this, "BitChordAutoBridge").apply {
                           setFlags(
@@ -1748,12 +1800,10 @@ jobs:
                       .joinToString(" ")
                   updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
 
-                  // 1. If BitChord is already alive in the background, play silently without opening UI
                   if (searchText.isNotBlank() && BitChordMediaListenerService.playSearchInBackground(searchText)) {
                       return
                   }
 
-                  // 2. Cold start: wake BitChord with the exact watch?v= URL via Shizuku and return to Maps
                   if (videoId.isNotBlank()) {
                       BridgeConfig.dispatchUrlToBitChord(
                           this,
@@ -1826,8 +1876,6 @@ jobs:
                                   if (t.isNotBlank()) mediaSession?.let { updateMetadataInternal(it, t, a, BitChordMediaListenerService.currentArtwork) }
                               }
                           }
-                          mediaId == "action_next" -> onSkipToNext()
-                          mediaId == "action_prev" -> onSkipToPrevious()
                           mediaId?.startsWith("ytmtrack|") == true -> {
                               val parts = mediaId.split("|", limit = 4)
                               val vid = parts.getOrNull(1).orEmpty()
@@ -1898,38 +1946,34 @@ jobs:
 
                   Thread {
                       val list = mutableListOf<MediaBrowserCompat.MediaItem>()
+                      val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
+                      val liveTitleLower = live.first.trim().lowercase()
 
-                      fun addAction(id: String, title: String, subtitle: String, iconRes: Int, customArt: Bitmap? = null) {
+                      if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
                           val desc = MediaDescriptionCompat.Builder()
-                              .setMediaId(id)
-                              .setTitle(title)
-                              .setSubtitle(subtitle)
-                              .setIconBitmap(customArt ?: drawableToBitmap(iconRes))
+                              .setMediaId("action_toggle_play_pause")
+                              .setTitle(live.first)
+                              .setSubtitle(live.second.ifBlank { "Play / Pause" })
+                              .setIconBitmap(
+                                  BitChordMediaListenerService.currentArtwork
+                                      ?: drawableToBitmap(R.drawable.ic_action_play_pause)
+                              )
                               .build()
                           list.add(MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE))
                       }
 
-                      val live = BitChordMediaListenerService.currentTrack ?: BridgeConfig.getLastTrack(this)
-                      if (live.first.isNotBlank() && BridgeConfig.isValidTrackTitle(live.first)) {
-                          addAction(
-                              "action_toggle_play_pause",
-                              live.first,
-                              live.second.ifBlank { "Play / Pause" },
-                              R.drawable.ic_action_play_pause,
-                              BitChordMediaListenerService.currentArtwork
-                          )
-                      } else {
-                          addAction("action_toggle_play_pause", "Play / Pause", "Toggle BitChord playback", R.drawable.ic_action_play_pause)
-                      }
-                      addAction("action_next", "Next Track", "Skip to next track", R.drawable.ic_action_next)
-                      addAction("action_prev", "Previous Track", "Previous track", R.drawable.ic_action_prev)
+                      val tracks = BridgeConfig.getRecommendedTracks(this)
+                          .filter {
+                              BridgeConfig.isValidTrackTitle(it.title) &&
+                                  it.title.trim().lowercase() != liveTitleLower
+                          }
+                          .take(if (list.isEmpty()) 9 else 8)
 
-                      BridgeConfig.getRecommendedTracks(this).take(9).forEach { track ->
-                          if (!BridgeConfig.isValidTrackTitle(track.title)) return@forEach
+                      tracks.forEach { track ->
                           val safeTitle = track.title.replace("|", " ")
                           val safeArtist = track.artist.replace("|", " ")
                           val mediaId = "ytmtrack|${track.videoId}|$safeTitle|$safeArtist"
-                          val coverBmp = fetchCoverBitmap(track.iconUrl)
+                          val coverBmp = BridgeConfig.getOrFetchCover(this, track)
                           val builder = MediaDescriptionCompat.Builder()
                               .setMediaId(mediaId)
                               .setTitle(track.title)
@@ -1944,7 +1988,6 @@ jobs:
 
               override fun onDestroy() {
                   activeService = null
-                  coverCache.clear()
                   try {
                       mediaSession?.isActive = false
                       mediaSession?.release()
@@ -2138,7 +2181,6 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
-                  // When launched from Google Maps' "Open YouTube Music" button, open BitChord directly
                   if (referrer?.host == "com.google.android.apps.maps") {
                       BridgeConfig.launchBitChordApp(this) {
                           if (!isFinishing && !isDestroyed) finish()
@@ -2187,11 +2229,11 @@ jobs:
                       }
                   })
 
-                  root.addView(makeButton("Fetch Speed Dial Now") {
-                      logText.text = "Fetching Speed Dial from FEmusic_home..."
+                  root.addView(makeButton("Fetch Speed Dial & Pre-Fetch Covers") {
+                      logText.text = "Fetching Speed Dial and pre-fetching covers..."
                       BridgeConfig.fetchSpeedDial(this) { items ->
                           val preview = items.take(6).joinToString("\n") { "• ${it.title} — ${it.artist}" }
-                          logText.text = "Loaded ${items.size} Speed Dial tracks:\n$preview"
+                          logText.text = "Loaded ${items.size} Speed Dial tracks (covers cached):\n$preview"
                       }
                   })
 
