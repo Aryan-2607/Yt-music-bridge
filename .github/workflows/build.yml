@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.26-bitchord-cookies-syncid-metadata"
+                  versionName = "2.27-bitchord-syncid-resolve"
               }
 
               buildFeatures {
@@ -598,7 +598,6 @@ jobs:
                   val decoded = try { URLDecoder.decode(rawStr, "UTF-8") } catch (_: Exception) { rawStr }
                   embeddedVRegex.find(decoded)?.groupValues?.getOrNull(1)?.let { return it }
 
-                  // Check syncid or other delimited parameters (e.g. syncid=12345|VIDEO_ID)
                   val tokens = decoded.split("|", ":", ",", "/", "&", "?", "=")
                   for (token in tokens) {
                       val t = token.trim()
@@ -634,6 +633,108 @@ jobs:
                       }
                   }
                   return null
+              }
+
+              /**
+               * Reads the active YouTube / Morphe YouTube media session metadata via Shizuku
+               * (no Notification Access required), returning "Title Artist" if found.
+               */
+              fun readYoutubeTrackViaShizuku(
+                  context: Context,
+                  onResult: (String?) -> Unit
+              ) {
+                  val ownPkg = context.packageName.lowercase()
+                  runShizukuShell(
+                      context,
+                      "dumpsys media_session | grep -E 'package=|metadata:'"
+                  ) { out ->
+                      var currentIsYoutube = false
+                      var foundQuery: String? = null
+                      for (line in out.lines()) {
+                          val trimmed = line.trim()
+                          if (trimmed.startsWith("package=")) {
+                              val pkg = trimmed.removePrefix("package=").trim().lowercase()
+                              currentIsYoutube = pkg.contains("youtube") && pkg != ownPkg
+                          } else if (currentIsYoutube && trimmed.contains("description=")) {
+                              val desc = trimmed.substringAfter("description=").trim()
+                              if (desc.isNotBlank() && desc != "null" && desc != "null, null, null") {
+                                  val parts = desc.split(",")
+                                      .map { it.trim().replace(" - Topic", "") }
+                                      .filter { it.isNotBlank() && it != "null" }
+                                      .take(2)
+                                  val q = parts.joinToString(" ").trim()
+                                  if (q.length >= 2) {
+                                      foundQuery = q
+                                      break
+                                  }
+                              }
+                          }
+                      }
+                      onResult(foundQuery)
+                  }
+              }
+
+              /**
+               * Resolves a "Title Artist" query to an exact YouTube Music videoId via youtubei/v1/search.
+               */
+              fun searchYtmVideoId(
+                  context: Context,
+                  query: String,
+                  onResult: (String?) -> Unit
+              ) {
+                  val appContext = context.applicationContext
+                  if (!isOnline(appContext) || query.isBlank()) {
+                      Handler(Looper.getMainLooper()).post { onResult(null) }
+                      return
+                  }
+                  Thread {
+                      var resolvedId: String? = null
+                      try {
+                          val cookie = getYtmCookie(appContext)
+                          val authHeader = if (cookie.isNotBlank()) buildSapisidHash(cookie) else null
+                          val url = URL("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+                          val conn = (url.openConnection() as HttpURLConnection).apply {
+                              requestMethod = "POST"
+                              connectTimeout = 4000
+                              readTimeout = 4000
+                              doOutput = true
+                              setRequestProperty("Content-Type", "application/json")
+                              setRequestProperty("Origin", "https://music.youtube.com")
+                              setRequestProperty("Referer", "https://music.youtube.com/")
+                              setRequestProperty("X-Origin", "https://music.youtube.com")
+                              setRequestProperty(
+                                  "User-Agent",
+                                  "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                              )
+                              if (cookie.isNotBlank() && authHeader != null) {
+                                  setRequestProperty("Cookie", cookie)
+                                  setRequestProperty("Authorization", authHeader)
+                              }
+                          }
+
+                          val payload = JSONObject().apply {
+                              put("context", JSONObject().apply {
+                                  put("client", JSONObject().apply {
+                                      put("clientName", "WEB_REMIX")
+                                      put("clientVersion", "1.20261201.01.00")
+                                      put("hl", "en")
+                                  })
+                              })
+                              put("query", query)
+                          }
+
+                          conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                          val body = conn.inputStream.bufferedReader().use { it.readText() }
+                          conn.disconnect()
+
+                          val parsed = mutableListOf<TrackEntry>()
+                          val seen = mutableSetOf<String>()
+                          collectTracksFromJson(JSONObject(body), parsed, seen)
+                          resolvedId = parsed.firstOrNull { it.videoId.isNotBlank() }?.videoId
+                      } catch (_: Exception) {}
+
+                      Handler(Looper.getMainLooper()).post { onResult(resolvedId) }
+                  }.start()
               }
 
               private fun writeCookieViaMediaStore(context: Context, clean: String): Boolean {
@@ -681,7 +782,6 @@ jobs:
                       return
                   }
 
-                  // Write to temp file first, then copy via Shizuku; fall back to MediaStore.Downloads
                   val tmp = File(appContext.cacheDir, COOKIE_FILE_NAME)
                   try {
                       tmp.writeText(clean, Charsets.UTF_8)
@@ -1745,7 +1845,6 @@ jobs:
                                   .joinToString(" ")
                               if (searchText.isNotBlank()) {
                                   updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
-                                  // Background playFromSearch loads full title + cover art without opening BitChord
                                   BitChordMediaListenerService.playSearchInBackground(searchText)
                               }
                           }
@@ -1899,7 +1998,7 @@ jobs:
                       finish()
                       return
                   }
-                  handler.postDelayed(finishRunnable, 3000L)
+                  handler.postDelayed(finishRunnable, 4500L)
 
                   val action = intent?.action
                   val dataUri = intent?.data
@@ -1912,18 +2011,47 @@ jobs:
                   when {
                       dataUri != null -> {
                           val videoId = BridgeConfig.extractVideoIdFromIntent(dataUri, intent?.extras)
-                          val targetUri = if (!videoId.isNullOrBlank()) {
-                              Uri.parse("https://music.youtube.com/watch?v=$videoId")
+                          if (!videoId.isNullOrBlank()) {
+                              BridgeConfig.dispatchUrlToBitChord(
+                                  this,
+                                  Uri.parse("https://music.youtube.com/watch?v=$videoId"),
+                                  armPlay = false,
+                                  preferShizuku = true,
+                                  onComplete = { finishNow() }
+                              )
                           } else {
-                              dataUri
+                              // Morphe YouTube sent a ?syncid= handoff: read active YouTube track via Shizuku dumpsys
+                              BridgeConfig.readYoutubeTrackViaShizuku(this) { query ->
+                                  if (!query.isNullOrBlank()) {
+                                      BridgeConfig.searchYtmVideoId(this, query) { resolvedId ->
+                                          if (!resolvedId.isNullOrBlank()) {
+                                              BridgeConfig.dispatchUrlToBitChord(
+                                                  this,
+                                                  Uri.parse("https://music.youtube.com/watch?v=$resolvedId"),
+                                                  armPlay = false,
+                                                  preferShizuku = true,
+                                                  onComplete = { finishNow() }
+                                              )
+                                          } else {
+                                              BridgeConfig.dispatchSearchToBitChord(
+                                                  this,
+                                                  query,
+                                                  openForeground = true,
+                                                  onComplete = { finishNow() }
+                                              )
+                                          }
+                                      }
+                                  } else {
+                                      BridgeConfig.dispatchUrlToBitChord(
+                                          this,
+                                          dataUri,
+                                          armPlay = false,
+                                          preferShizuku = true,
+                                          onComplete = { finishNow() }
+                                      )
+                                  }
+                              }
                           }
-                          BridgeConfig.dispatchUrlToBitChord(
-                              this,
-                              targetUri,
-                              armPlay = false,
-                              preferShizuku = true,
-                              onComplete = { finishNow() }
-                          )
                       }
                       action == Intent.ACTION_SEND -> {
                           val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
