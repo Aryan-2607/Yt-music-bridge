@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.21-bitchord-shizuku-clean-url"
+                  versionName = "2.22-bitchord-clear-task-switch"
               }
 
               buildFeatures {
@@ -842,7 +842,6 @@ jobs:
               }
 
               fun normalizeToYtmUri(raw: Uri): Uri {
-                  // Always strip watch/short URLs down to the clean videoId without tracking params
                   val vParam = try { raw.getQueryParameter("v")?.trim() } catch (_: Exception) { null }
                   if (!vParam.isNullOrBlank()) {
                       return Uri.parse("https://music.youtube.com/watch?v=$vParam")
@@ -928,7 +927,7 @@ jobs:
                   if (preferShizuku && canUseShizuku()) {
                       runShizukuShell(
                           context,
-                          "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri'"
+                          "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri' -f 0x10008000"
                       ) {
                           onComplete?.invoke()
                       }
@@ -937,7 +936,7 @@ jobs:
 
                   val explicitView = Intent(Intent.ACTION_VIEW, normalized).apply {
                       component = ComponentName(targetPkg, "$targetPkg.MainActivity")
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                   }
                   try {
                       context.startActivity(explicitView)
@@ -947,7 +946,7 @@ jobs:
 
                   runShizukuShell(
                       context,
-                      "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri'"
+                      "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri' -f 0x10008000"
                   ) {
                       onComplete?.invoke()
                   }
