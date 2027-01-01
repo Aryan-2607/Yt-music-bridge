@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.20-bitchord-offline-flac-downloads"
+                  versionName = "2.21-bitchord-shizuku-clean-url"
               }
 
               buildFeatures {
@@ -842,13 +842,19 @@ jobs:
               }
 
               fun normalizeToYtmUri(raw: Uri): Uri {
+                  // Always strip watch/short URLs down to the clean videoId without tracking params
+                  val vParam = try { raw.getQueryParameter("v")?.trim() } catch (_: Exception) { null }
+                  if (!vParam.isNullOrBlank()) {
+                      return Uri.parse("https://music.youtube.com/watch?v=$vParam")
+                  }
+
                   val scheme = raw.scheme?.lowercase().orEmpty()
                   val host = raw.host?.lowercase().orEmpty()
-                  if ((scheme == "http" || scheme == "https") && host == "music.youtube.com") return raw
                   if ((scheme == "http" || scheme == "https") && host == "youtu.be") {
-                      val videoId = raw.lastPathSegment
+                      val videoId = raw.lastPathSegment?.trim()
                       if (!videoId.isNullOrBlank()) return Uri.parse("https://music.youtube.com/watch?v=$videoId")
                   }
+                  if ((scheme == "http" || scheme == "https") && host == "music.youtube.com") return raw
                   if ((scheme == "http" || scheme == "https") && host.endsWith("youtube.com")) {
                       val path = raw.encodedPath.orEmpty()
                       val query = raw.encodedQuery
@@ -882,28 +888,36 @@ jobs:
                   return listOf(title, artist, album).filter { it.isNotEmpty() }.joinToString(" ").ifBlank { null }
               }
 
-              fun launchBitChordApp(context: Context) {
-                  val targetPkg = resolveTargetPackage(context) ?: return
+              fun launchBitChordApp(context: Context, onComplete: (() -> Unit)? = null) {
+                  val targetPkg = resolveTargetPackage(context)
+                  if (targetPkg == null) {
+                      onComplete?.invoke()
+                      return
+                  }
                   val launch = context.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
                       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   }
                   if (launch != null) {
                       try {
                           context.startActivity(launch)
+                          onComplete?.invoke()
                           return
                       } catch (_: Exception) {}
                   }
                   runShizukuShell(
                       context,
                       "monkey -p $targetPkg -c android.intent.category.LAUNCHER 1"
-                  )
+                  ) {
+                      onComplete?.invoke()
+                  }
               }
 
               fun dispatchUrlToBitChord(
                   context: Context,
                   uri: Uri,
                   armPlay: Boolean = false,
-                  preferShizuku: Boolean = false
+                  preferShizuku: Boolean = true,
+                  onComplete: (() -> Unit)? = null
               ) {
                   val normalized = normalizeToYtmUri(uri)
                   if (armPlay) armAutoPlay(context)
@@ -915,7 +929,9 @@ jobs:
                       runShizukuShell(
                           context,
                           "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri'"
-                      )
+                      ) {
+                          onComplete?.invoke()
+                      }
                       return
                   }
 
@@ -925,18 +941,25 @@ jobs:
                   }
                   try {
                       context.startActivity(explicitView)
+                      onComplete?.invoke()
                       return
                   } catch (_: Exception) {}
 
                   runShizukuShell(
                       context,
                       "am start --user 0 -n $targetPkg/.MainActivity -a android.intent.action.VIEW -d '$safeUri'"
-                  )
+                  ) {
+                      onComplete?.invoke()
+                  }
               }
 
-              fun dispatchSearchToBitChord(context: Context, query: String?) {
+              fun dispatchSearchToBitChord(
+                  context: Context,
+                  query: String?,
+                  onComplete: (() -> Unit)? = null
+              ) {
                   if (query.isNullOrBlank()) {
-                      launchBitChordApp(context)
+                      launchBitChordApp(context, onComplete)
                       return
                   }
                   val cleanQuery = query.trim()
@@ -945,15 +968,23 @@ jobs:
                           context,
                           Uri.parse("https://music.youtube.com/watch?v=$cleanQuery"),
                           armPlay = false,
-                          preferShizuku = true
+                          preferShizuku = true,
+                          onComplete = onComplete
                       )
                       return
                   }
 
                   val sentToSession = BitChordMediaListenerService.playSearchInBackground(cleanQuery)
-                  if (sentToSession) return
+                  if (sentToSession) {
+                      onComplete?.invoke()
+                      return
+                  }
 
-                  val targetPkg = resolveTargetPackage(context) ?: return
+                  val targetPkg = resolveTargetPackage(context)
+                  if (targetPkg == null) {
+                      onComplete?.invoke()
+                      return
+                  }
                   val localSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                       setPackage(targetPkg)
                       putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
@@ -963,10 +994,17 @@ jobs:
                   }
                   try {
                       context.startActivity(localSearch)
+                      onComplete?.invoke()
                       return
                   } catch (_: Exception) {}
 
-                  dispatchUrlToBitChord(context, Uri.parse(buildSearchUrl(cleanQuery)), armPlay = false)
+                  dispatchUrlToBitChord(
+                      context,
+                      Uri.parse(buildSearchUrl(cleanQuery)),
+                      armPlay = false,
+                      preferShizuku = true,
+                      onComplete = onComplete
+                  )
               }
 
               fun controlBitChordTransport(
@@ -1557,7 +1595,6 @@ jobs:
                           mediaId?.startsWith("track_") == true -> {
                               val entry = browseTrackMap[mediaId]
                               if (entry != null && entry.videoId.isNotBlank()) {
-                                  // Exact watch?v= link resolves against BitChord's downloaded FLACs both online and offline
                                   updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
                                   val watchUri = Uri.parse("https://music.youtube.com/watch?v=${entry.videoId}")
                                   BridgeConfig.dispatchUrlToBitChord(
@@ -1721,7 +1758,10 @@ jobs:
 
           class RedirectActivity : Activity() {
               private val handler = Handler(Looper.getMainLooper())
-              private val finishRunnable = Runnable {
+              private val finishRunnable = Runnable { finishNow() }
+
+              private fun finishNow() {
+                  handler.removeCallbacks(finishRunnable)
                   if (!isFinishing && !isDestroyed) finish()
               }
 
@@ -1733,25 +1773,49 @@ jobs:
                       finish()
                       return
                   }
+                  handler.postDelayed(finishRunnable, 2000L)
+
                   val action = intent?.action
                   val dataUri = intent?.data
                   when {
-                      dataUri != null -> BridgeConfig.dispatchUrlToBitChord(this, dataUri, armPlay = true, preferShizuku = false)
+                      dataUri != null -> BridgeConfig.dispatchUrlToBitChord(
+                          this,
+                          dataUri,
+                          armPlay = false,
+                          preferShizuku = true,
+                          onComplete = { finishNow() }
+                      )
                       action == Intent.ACTION_SEND -> {
                           val shared = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
                           val foundUrl = Regex("https?://\\S+").find(shared)?.value
-                          if (foundUrl != null) BridgeConfig.dispatchUrlToBitChord(this, Uri.parse(foundUrl), armPlay = true, preferShizuku = false)
-                          else BridgeConfig.dispatchSearchToBitChord(this, shared.ifBlank { null })
+                          if (foundUrl != null) {
+                              BridgeConfig.dispatchUrlToBitChord(
+                                  this,
+                                  Uri.parse(foundUrl),
+                                  armPlay = false,
+                                  preferShizuku = true,
+                                  onComplete = { finishNow() }
+                              )
+                          } else {
+                              BridgeConfig.dispatchSearchToBitChord(
+                                  this,
+                                  shared.ifBlank { null },
+                                  onComplete = { finishNow() }
+                              )
+                          }
                       }
                       action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
                       action == Intent.ACTION_SEARCH ||
                       action == MediaStore.INTENT_ACTION_MEDIA_SEARCH ||
                       action == "com.google.android.gms.actions.SEARCH_ACTION" -> {
-                          BridgeConfig.dispatchSearchToBitChord(this, BridgeConfig.extractQueryFromExtras(intent?.extras))
+                          BridgeConfig.dispatchSearchToBitChord(
+                              this,
+                              BridgeConfig.extractQueryFromExtras(intent?.extras),
+                              onComplete = { finishNow() }
+                          )
                       }
-                      else -> BridgeConfig.launchBitChordApp(this)
+                      else -> BridgeConfig.launchBitChordApp(this, onComplete = { finishNow() })
                   }
-                  handler.postDelayed(finishRunnable, 600L)
               }
 
               override fun onDestroy() {
@@ -1847,8 +1911,13 @@ jobs:
 
                   val incomingUri = intent?.data
                   if (incomingUri != null) {
-                      BridgeConfig.dispatchUrlToBitChord(this, incomingUri, armPlay = true, preferShizuku = false)
-                      finish()
+                      BridgeConfig.dispatchUrlToBitChord(
+                          this,
+                          incomingUri,
+                          armPlay = false,
+                          preferShizuku = true,
+                          onComplete = { if (!isFinishing && !isDestroyed) finish() }
+                      )
                       return
                   }
 
