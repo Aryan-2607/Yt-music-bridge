@@ -77,7 +77,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = 999999999
-                  versionName = "2.30-bitchord-prefetch-covers-clean-grid"
+                  versionName = "2.31-bitchord-exact-artist-search"
               }
 
               buildFeatures {
@@ -531,7 +531,7 @@ jobs:
               private const val KEY_ARMED_UNTIL = "autoplay_armed_until"
               private const val KEY_LAST_TRACK = "last_track_title"
               private const val KEY_LAST_ARTIST = "last_track_artist"
-              private const val KEY_HISTORY_JSON = "recent_tracks_json"
+              private const val KEY_HISTORY_JSON = "recent_tracks_json_v2"
               private const val KEY_YTM_COOKIE = "ytm_cookie_header"
               private const val KEY_LAST_INTENT = "last_redirect_intent"
 
@@ -1003,6 +1003,20 @@ jobs:
                   }.trim()
               }
 
+              private fun extractArtistFromSubtitle(raw: String): String {
+                  val ignored = setOf("song", "video", "single", "album", "ep", "playlist", "podcast")
+                  val parts = raw.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+                  val chosen = parts.firstOrNull { part ->
+                      val low = part.lowercase()
+                      low !in ignored &&
+                          !low.endsWith("plays") &&
+                          !low.endsWith("views") &&
+                          !low.endsWith("subscribers") &&
+                          !Regex("^\\d{4}$").matches(low)
+                  }
+                  return chosen.orEmpty()
+              }
+
               private fun extractThumbUrl(obj: JSONObject?): String {
                   val thumbs = obj?.optJSONObject("thumbnail")
                       ?.optJSONObject("musicThumbnailRenderer")
@@ -1024,7 +1038,7 @@ jobs:
                   val subObj = flex.optJSONObject(1)
                       ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                       ?.optJSONObject("text")
-                  val artist = extractRunsText(subObj).substringBefore("•").trim().ifBlank { "YouTube Music" }
+                  val artist = extractArtistFromSubtitle(extractRunsText(subObj))
 
                   val videoId = item.optJSONObject("playlistItemData")?.optString("videoId").orEmpty()
                       .ifBlank {
@@ -1039,21 +1053,22 @@ jobs:
                   if (videoId.isBlank()) return null
 
                   val iconUrl = extractThumbUrl(item)
-                  return TrackEntry(title, artist, "$title $artist", videoId, iconUrl)
+                  val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                  return TrackEntry(title, artist, query, videoId, iconUrl)
               }
 
               private fun extractTwoRowItem(item: JSONObject?): TrackEntry? {
                   if (item == null) return null
                   val title = extractRunsText(item.optJSONObject("title"))
                   if (!isValidTrackTitle(title)) return null
-                  val artist = extractRunsText(item.optJSONObject("subtitle"))
-                      .substringBefore("•").trim().ifBlank { "YouTube Music" }
+                  val artist = extractArtistFromSubtitle(extractRunsText(item.optJSONObject("subtitle")))
                   val videoId = item.optJSONObject("navigationEndpoint")
                       ?.optJSONObject("watchEndpoint")
                       ?.optString("videoId").orEmpty()
                   if (videoId.isBlank()) return null
                   val iconUrl = extractThumbUrl(item.optJSONObject("thumbnailRenderer"))
-                  return TrackEntry(title, artist, "$title $artist", videoId, iconUrl)
+                  val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+                  return TrackEntry(title, artist, query, videoId, iconUrl)
               }
 
               fun resolveTargetPackage(context: Context): String? {
@@ -1539,14 +1554,21 @@ jobs:
                       }
                   }
 
-                  fun playSearchInBackground(query: String): Boolean {
+                  fun playSearchInBackground(
+                      query: String,
+                      title: String = "",
+                      artist: String = ""
+                  ): Boolean {
                       if (BridgeConfig.isRawVideoId(query)) return false
                       val ctrl = instance?.activeController ?: return false
                       return try {
                           val extras = Bundle().apply {
                               putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
                               putString(SearchManager.QUERY, query)
-                              putString(MediaStore.EXTRA_MEDIA_TITLE, query)
+                              putString(MediaStore.EXTRA_MEDIA_TITLE, title.ifBlank { query })
+                              if (artist.isNotBlank()) {
+                                  putString(MediaStore.EXTRA_MEDIA_ARTIST, artist)
+                              }
                           }
                           ctrl.transportControls.playFromSearch(query, extras)
                           true
@@ -1800,7 +1822,9 @@ jobs:
                       .joinToString(" ")
                   updatePlaybackState(PlaybackStateCompat.STATE_PLAYING)
 
-                  if (searchText.isNotBlank() && BitChordMediaListenerService.playSearchInBackground(searchText)) {
+                  if (searchText.isNotBlank() &&
+                      BitChordMediaListenerService.playSearchInBackground(searchText, title, artist)
+                  ) {
                       return
                   }
 
